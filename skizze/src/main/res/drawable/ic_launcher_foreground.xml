@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Blatt -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M36,30h30a4,4 0 0,1 4,4v40a4,4 0 0,1 -4,4h-30a4,4 0 0,1 -4,-4v-40a4,4 0 0,1 4,-4z" />
+    <!-- Handschrift-Strich -->
+    <path android:strokeColor="#FF2B2F3A" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M39,50C42,44 45,44 45.5,49C46,55 49,55 51,49C53,43.5 56,44 56.5,49.5C57,54 60,54 62,50" />
+    <path android:strokeColor="#FFF2655E" android:strokeWidth="2.4" android:strokeLineCap="round"
+        android:pathData="M39,62L56,62" />
+    <!-- Stift -->
+    <path android:fillColor="#FF2B2F3A"
+        android:pathData="M77.5,52.5L82,57L66,73L60,75L62,69Z" />
+    <path android:fillColor="#FFFFD9B8"
+        android:pathData="M62,69L66,73L60,75Z" />
+</vector>

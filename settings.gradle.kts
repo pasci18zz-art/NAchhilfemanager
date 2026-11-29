@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Nachhilfemanager"
 include(":app")
+include(":skizze")

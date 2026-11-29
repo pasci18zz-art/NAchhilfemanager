@@ -13,6 +13,10 @@ Internet zu gehen.
 | **PDF-Reader mit S-Pen-Notizen** | **Smartphone (S23 FE)** |
 | ![Reader](docs/screenshots/reader.png) | ![Smartphone](docs/screenshots/phone.png) |
 
+> **Neu im Repository: [Skizzenblock](skizze/README.md).** Eine eigene kleine App
+> (`apk/Skizzenblock-1.0.0.apk`), in der du mit dem S Pen zeichnest oder schreibst und das Ergebnis als
+> **echte, bearbeitbare Stiftstriche** an Samsung Notes übergibst.
+
 ---
 
 ## Installation auf dem Tablet
