@@ -81,7 +81,12 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all { it.maxHeapSize = "3g" }
+            all {
+                it.maxHeapSize = "3g"
+                // Android-Framework-JARs für Robolectric über den offiziellen Google-Spiegel von Maven Central laden
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            }
         }
     }
     lint {

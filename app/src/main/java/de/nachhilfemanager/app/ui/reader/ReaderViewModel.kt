@@ -23,11 +23,17 @@ sealed interface InkAction {
 
 class ReaderViewModel(private val c: AppContainer, ids: List<Long>, startIndex: Int) : ViewModel() {
 
+    companion object {
+        /** Öffnet eine PDF zur Anzeige (in Tests austauschbar, da Robolectric kein PDFium enthält). */
+        @Volatile
+        var opener: suspend (java.io.File) -> PdfPages = { PdfSession.open(it) }
+    }
+
     var documents by mutableStateOf<List<DocumentEntity>>(emptyList())
         private set
     var index by mutableIntStateOf(startIndex)
         private set
-    var session by mutableStateOf<PdfSession?>(null)
+    var session by mutableStateOf<PdfPages?>(null)
         private set
     var ink by mutableStateOf(DocumentInk())
         private set
@@ -99,7 +105,7 @@ class ReaderViewModel(private val c: AppContainer, ids: List<Long>, startIndex: 
                 if (!file.exists()) error("Die PDF-Datei fehlt im App-Speicher.")
                 val loadedInk = c.annotations.load(doc.id)
                 val fresh = c.documents.get(doc.id) ?: doc
-                val s = PdfSession.open(file)
+                val s = opener(file)
                 ink = loadedInk
                 startPage = fresh.lastPage.coerceIn(0, (s.pageCount - 1).coerceAtLeast(0))
                 currentPage = startPage

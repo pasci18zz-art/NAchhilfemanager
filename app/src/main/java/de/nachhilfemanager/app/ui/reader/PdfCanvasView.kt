@@ -57,7 +57,7 @@ class PdfCanvasView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
 
     // Dokument
-    private var session: PdfSession? = null
+    private var session: PdfPages? = null
     private var generation = 0
     var ink: DocumentInk = DocumentInk()
         private set
@@ -109,6 +109,7 @@ class PdfCanvasView(context: Context) : View(context) {
     // Eingabe
     private enum class Mode { NONE, DRAW, ERASE, NAVIGATE }
     private var mode = Mode.NONE
+    private var activePointerId = -1
     private var activePage = -1
     private var activeKind = StrokeKind.PEN
     private var activeStraight = false
@@ -170,7 +171,7 @@ class PdfCanvasView(context: Context) : View(context) {
     // Öffentliche API
     // -----------------------------------------------------------------------------------------
 
-    fun setDocument(session: PdfSession?, ink: DocumentInk, startPage: Int) {
+    fun setDocument(session: PdfPages?, ink: DocumentInk, startPage: Int) {
         if (this.session === session && this.ink === ink) return
         generation++
         detailGeneration++
@@ -494,11 +495,12 @@ class PdfCanvasView(context: Context) : View(context) {
                     canDraw -> Mode.DRAW
                     else -> Mode.NAVIGATE
                 }
+                activePointerId = e.getPointerId(0)
                 when (mode) {
                     Mode.DRAW -> {
                         requestUnbufferedDispatch(e)
                         parent?.requestDisallowInterceptTouchEvent(true)
-                        startStroke(e)
+                        startStroke(e, 0)
                     }
                     Mode.ERASE -> {
                         requestUnbufferedDispatch(e)
@@ -514,8 +516,27 @@ class PdfCanvasView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = e.actionIndex
+                // Handfläche lag zuerst auf – der nachträglich aufgesetzte S Pen schreibt trotzdem
+                if (mode == Mode.NAVIGATE && isStylus(e, idx) && tool != ReaderTool.HAND) {
+                    scroller.forceFinished(true)
+                    activePointerId = e.getPointerId(idx)
+                    val button = (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                    requestUnbufferedDispatch(e)
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    if (tool == ReaderTool.ERASER || button) {
+                        mode = Mode.ERASE
+                        erased = HashMap()
+                        eraseAt(e.getX(idx), e.getY(idx))
+                    } else {
+                        mode = Mode.DRAW
+                        startStroke(e, idx)
+                    }
+                    invalidate()
+                    return true
+                }
                 // Zweiter Finger beim Fingerzeichnen -> Zeichnen abbrechen und zoomen/scrollen
-                if (mode == Mode.DRAW && !isStylus(e, 0)) {
+                if (mode == Mode.DRAW && !isStylus(e, e.findPointerIndex(activePointerId).coerceAtLeast(0))) {
                     activePoints.clear(); activePage = -1
                     mode = Mode.NAVIGATE
                     invalidate()
@@ -530,8 +551,11 @@ class PdfCanvasView(context: Context) : View(context) {
                 when (mode) {
                     Mode.DRAW -> { addPoints(e); invalidate() }
                     Mode.ERASE -> {
-                        for (h in 0 until e.historySize) eraseAt(e.getHistoricalX(0, h), e.getHistoricalY(0, h))
-                        eraseAt(e.x, e.y)
+                        val i = e.findPointerIndex(activePointerId)
+                        if (i >= 0) {
+                            for (h in 0 until e.historySize) eraseAt(e.getHistoricalX(i, h), e.getHistoricalY(i, h))
+                            eraseAt(e.getX(i), e.getY(i))
+                        }
                         invalidate()
                     }
                     Mode.NAVIGATE -> {
@@ -539,6 +563,19 @@ class PdfCanvasView(context: Context) : View(context) {
                         gestureDetector.onTouchEvent(e)
                     }
                     Mode.NONE -> Unit
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // Zeichnender Stift hebt ab, während z. B. die Handfläche noch aufliegt
+                if (e.getPointerId(e.actionIndex) == activePointerId && (mode == Mode.DRAW || mode == Mode.ERASE)) {
+                    if (mode == Mode.DRAW) { addPoints(e); finishStroke() } else finishErase()
+                    mode = Mode.NONE
+                    activePointerId = -1
+                    invalidate()
+                } else if (mode == Mode.NAVIGATE) {
+                    scaleDetector.onTouchEvent(e)
+                    gestureDetector.onTouchEvent(e)
                 }
                 return true
             }
@@ -568,8 +605,8 @@ class PdfCanvasView(context: Context) : View(context) {
         }
     }
 
-    private fun startStroke(e: MotionEvent) {
-        val page = pageAt(e.x, e.y)
+    private fun startStroke(e: MotionEvent, index: Int) {
+        val page = pageAt(e.getX(index), e.getY(index))
         activePage = page
         activePoints.clear()
         if (page < 0) return
@@ -578,18 +615,19 @@ class PdfCanvasView(context: Context) : View(context) {
         activeStraight = tool == ReaderTool.LINE || (hl && highlighterStraight)
         activeColor = if (hl) highlighterColor else penColor
         activeWidth = if (hl) highlighterWidth else penWidth
-        addPoint(e.x, e.y, pressureOf(e, e.pressure))
+        addPoint(e.getX(index), e.getY(index), pressureOf(e, index, e.getPressure(index)))
     }
 
-    private fun pressureOf(e: MotionEvent, p: Float): Float =
-        if (isStylus(e, 0)) p.coerceIn(0.05f, 1f) else 0.65f
+    private fun pressureOf(e: MotionEvent, index: Int, p: Float): Float =
+        if (isStylus(e, index)) p.coerceIn(0.05f, 1f) else 0.65f
 
     private fun addPoints(e: MotionEvent) {
         if (activePage < 0) return
+        val i = e.findPointerIndex(activePointerId).let { if (it < 0) 0 else it }
         for (h in 0 until e.historySize) {
-            addPoint(e.getHistoricalX(0, h), e.getHistoricalY(0, h), pressureOf(e, e.getHistoricalPressure(0, h)))
+            addPoint(e.getHistoricalX(i, h), e.getHistoricalY(i, h), pressureOf(e, i, e.getHistoricalPressure(i, h)))
         }
-        addPoint(e.x, e.y, pressureOf(e, e.pressure))
+        addPoint(e.getX(i), e.getY(i), pressureOf(e, i, e.getPressure(i)))
     }
 
     private fun addPoint(x: Float, y: Float, p: Float) {

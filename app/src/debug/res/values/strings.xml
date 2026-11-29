@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Debug-Variante läuft parallel zur Release-Version (eigene Daten) und ist daher klar benannt. -->
+    <string name="app_name">Nachhilfe (Debug)</string>
+</resources>

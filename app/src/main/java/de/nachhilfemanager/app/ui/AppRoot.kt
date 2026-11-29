@@ -74,6 +74,9 @@ import de.nachhilfemanager.app.ui.screens.settings.StorageScreen
 import de.nachhilfemanager.app.ui.screens.subjects.SubjectDetailScreen
 import de.nachhilfemanager.app.ui.screens.subjects.SubjectEditorSheet
 import de.nachhilfemanager.app.ui.screens.subjects.SubjectsScreen
+import de.nachhilfemanager.app.ui.theme.CompactAppType
+import de.nachhilfemanager.app.ui.theme.DefaultAppType
+import de.nachhilfemanager.app.ui.theme.LocalAppType
 import de.nachhilfemanager.app.ui.theme.LocalHazeState
 import de.nachhilfemanager.app.ui.theme.NachhilfeTheme
 import de.nachhilfemanager.app.ui.util.widthClassOf
@@ -83,6 +86,13 @@ import dev.chrisbanes.haze.rememberHazeState
 import java.time.LocalDate
 
 private data class ImportTarget(val courseId: Long?, val lessonId: Long?)
+
+private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+/** Navigation muss auf dem Main-Thread laufen – auch wenn sie aus einer Coroutine heraus ausgelöst wird. */
+private fun onMain(block: () -> Unit) {
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block() else mainHandler.post(block)
+}
 
 @Composable
 fun AppRoot(vm: MainViewModel) {
@@ -140,16 +150,16 @@ private fun AppContent(vm: MainViewModel, settings: AppSettings, currentCourse: 
 
     val actions = remember(nav) {
         object : AppActions {
-            override fun openLesson(id: Long) = nav.navigate(LessonRoute(id)) { launchSingleTop = true }
-            override fun openReader(ids: List<Long>, index: Int) {
+            override fun openLesson(id: Long) = onMain { nav.navigate(LessonRoute(id)) { launchSingleTop = true } }
+            override fun openReader(ids: List<Long>, index: Int) = onMain {
                 if (ids.isNotEmpty()) nav.navigate(ReaderRoute.of(ids, index)) { launchSingleTop = true }
             }
-            override fun openSubject(id: Long) = nav.navigate(SubjectDetailRoute(id)) { launchSingleTop = true }
-            override fun openCourseLessons(courseId: Long) = nav.navigate(CourseLessonsRoute(courseId)) { launchSingleTop = true }
-            override fun openManageCourses() = nav.navigate(ManageCoursesRoute) { launchSingleTop = true }
-            override fun openStorage() = nav.navigate(StorageRoute) { launchSingleTop = true }
-            override fun goToTab(tab: Tab) = navigateTab(nav, tab)
-            override fun back() { nav.navigateUp() }
+            override fun openSubject(id: Long) = onMain { nav.navigate(SubjectDetailRoute(id)) { launchSingleTop = true } }
+            override fun openCourseLessons(courseId: Long) = onMain { nav.navigate(CourseLessonsRoute(courseId)) { launchSingleTop = true } }
+            override fun openManageCourses() = onMain { nav.navigate(ManageCoursesRoute) { launchSingleTop = true } }
+            override fun openStorage() = onMain { nav.navigate(StorageRoute) { launchSingleTop = true } }
+            override fun goToTab(tab: Tab) = onMain { navigateTab(nav, tab) }
+            override fun back() = onMain { nav.navigateUp() }
             override fun selectCourse(id: Long) = vm.selectCourse(id)
             override fun newCourse() { courseEditor = null; courseEditorOpen = true }
             override fun editCourse(course: CourseEntity) { courseEditor = course; courseEditorOpen = true }
@@ -168,6 +178,7 @@ private fun AppContent(vm: MainViewModel, settings: AppSettings, currentCourse: 
     CompositionLocalProvider(LocalHazeState provides hazeState, LocalAppActions provides actions) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = widthClassOf(maxWidth.value) != WidthClass.Compact
+            CompositionLocalProvider(LocalAppType provides if (wide) DefaultAppType else CompactAppType) {
             AppBackdrop(Modifier.fillMaxSize().hazeSource(hazeState, zIndex = 0f))
             Box(
                 Modifier
@@ -253,6 +264,7 @@ private fun AppContent(vm: MainViewModel, settings: AppSettings, currentCourse: 
             }
 
             ToastHost(toast, Modifier.align(Alignment.TopCenter))
+            }
         }
 
         if (courseEditorOpen) {
@@ -260,10 +272,12 @@ private fun AppContent(vm: MainViewModel, settings: AppSettings, currentCourse: 
                 course = courseEditor,
                 onDismiss = { courseEditorOpen = false },
                 onCreated = { id ->
-                    vm.selectCourse(id)
-                    courseEditorOpen = false
-                    navigateTab(nav, Tab.Courses)
-                    toast.show("Kurs angelegt")
+                    onMain {
+                        vm.selectCourse(id)
+                        courseEditorOpen = false
+                        navigateTab(nav, Tab.Courses)
+                        toast.show("Kurs angelegt")
+                    }
                 },
             )
         }
@@ -274,8 +288,10 @@ private fun AppContent(vm: MainViewModel, settings: AppSettings, currentCourse: 
                 defaultDuration = settings.defaultDurationMinutes,
                 onDismiss = { newLesson = null },
                 onCreated = { id ->
-                    newLesson = null
-                    nav.navigate(LessonRoute(id)) { launchSingleTop = true }
+                    onMain {
+                        newLesson = null
+                        nav.navigate(LessonRoute(id)) { launchSingleTop = true }
+                    }
                 },
             )
         }

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -64,7 +66,7 @@ fun QuickActionMenu(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(if (colors.isDark) Color.Black.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.15f))
+                .background(if (colors.isDark) Color.Black.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.55f))
                 .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
         )
     }
@@ -73,7 +75,9 @@ fun QuickActionMenu(
             Modifier
                 .navigationBarsPadding()
                 .padding(bottom = if (wide) 112.dp else 100.dp)
-                .widthIn(max = 380.dp),
+                // Plus-Knopf sitzt eine halbe Elementbreite links der Mitte
+                .offset(x = if (wide) (-56).dp else (-30).dp)
+                .width(300.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -110,6 +114,7 @@ private fun QuickItem(icon: ImageVector, label: String, enabled: Boolean, onClic
     val colors = AppTheme.colors
     Row(
         Modifier
+            .fillMaxWidth()
             .springClick(onClick = onClick)
             .glass(RoundedCornerShape(26.dp), GlassKind.Floating, strong = true)
             .padding(start = 10.dp, end = 22.dp, top = 10.dp, bottom = 10.dp),

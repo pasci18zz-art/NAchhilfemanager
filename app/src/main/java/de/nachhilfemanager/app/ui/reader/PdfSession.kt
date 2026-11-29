@@ -17,6 +17,16 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Seitenquelle für den Reader (Produktiv: PdfRenderer; in Tests austauschbar). */
+interface PdfPages : Closeable {
+    /** Seitengrößen in PDF-Punkten (wie angezeigt, inkl. Rotation). */
+    val pageSizes: List<SizeF>
+    val pageCount: Int get() = pageSizes.size
+    fun renderPage(index: Int, widthPx: Int, isCurrent: () -> Boolean, onDone: (Bitmap) -> Unit)
+    fun renderRegion(index: Int, regionPt: RectF, scale: Float, isCurrent: () -> Boolean, onDone: (Bitmap) -> Unit)
+    suspend fun thumbnail(index: Int, widthPx: Int): Bitmap?
+}
+
 /**
  * Kapselt einen PdfRenderer. Alle Render-Aufrufe laufen auf einem eigenen Thread,
  * da PdfRenderer nicht threadsicher ist. Ergebnisse werden auf dem Main-Thread geliefert.
@@ -26,18 +36,15 @@ class PdfSession private constructor(
     private val executor: ExecutorService,
     private val pfd: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
-    /** Seitengrößen in PDF-Punkten (wie angezeigt, inkl. Rotation). */
-    val pageSizes: List<SizeF>,
-) : Closeable {
+    override val pageSizes: List<SizeF>,
+) : PdfPages {
 
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean(false)
     private val dispatcher = executor.asCoroutineDispatcher()
 
-    val pageCount: Int get() = pageSizes.size
-
     /** Rendert eine ganze Seite in der angegebenen Breite (Pixel). */
-    fun renderPage(index: Int, widthPx: Int, isCurrent: () -> Boolean, onDone: (Bitmap) -> Unit) {
+    override fun renderPage(index: Int, widthPx: Int, isCurrent: () -> Boolean, onDone: (Bitmap) -> Unit) {
         executor.execute {
             if (closed.get() || !isCurrent()) return@execute
             val bmp = runCatching { renderPageBlocking(index, widthPx) }.getOrNull() ?: return@execute
@@ -49,7 +56,7 @@ class PdfSession private constructor(
      * Rendert einen Ausschnitt [regionPt] (in Seiten-Punkten) einer Seite mit [scale] Pixel pro Punkt –
      * für gestochen scharfe Darstellung bei starkem Zoom.
      */
-    fun renderRegion(index: Int, regionPt: RectF, scale: Float, isCurrent: () -> Boolean, onDone: (Bitmap) -> Unit) {
+    override fun renderRegion(index: Int, regionPt: RectF, scale: Float, isCurrent: () -> Boolean, onDone: (Bitmap) -> Unit) {
         executor.execute {
             if (closed.get() || !isCurrent()) return@execute
             val w = (regionPt.width() * scale).toInt().coerceIn(1, 4096)
@@ -73,7 +80,7 @@ class PdfSession private constructor(
         }
     }
 
-    suspend fun thumbnail(index: Int, widthPx: Int): Bitmap? = withContext(dispatcher) {
+    override suspend fun thumbnail(index: Int, widthPx: Int): Bitmap? = withContext(dispatcher) {
         if (closed.get()) null else runCatching { renderPageBlocking(index, widthPx) }.getOrNull()
     }
 

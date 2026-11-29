@@ -21,6 +21,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.sp
 import de.nachhilfemanager.app.R
 import de.nachhilfemanager.app.data.settings.GlassLevel
@@ -125,8 +127,8 @@ data class AppType(
 )
 
 val DefaultAppType = AppType(
-    display = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-1.2).sp),
-    headline = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.6).sp),
+    display = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.ExtraBold, fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-1.2).sp, lineBreak = LineBreak.Heading, hyphens = Hyphens.Auto),
+    headline = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.6).sp, lineBreak = LineBreak.Heading, hyphens = Hyphens.Auto),
     title = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 27.sp, letterSpacing = (-0.2).sp),
     titleSmall = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 23.sp),
     body = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 24.sp),
@@ -134,6 +136,13 @@ val DefaultAppType = AppType(
     label = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
     labelSmall = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp),
     number = TextStyle(fontFamily = Jakarta, fontWeight = FontWeight.ExtraBold, fontSize = 34.sp, lineHeight = 38.sp, letterSpacing = (-1).sp),
+)
+
+/** Kompaktere Überschriften für schmale Bildschirme (Smartphone). */
+val CompactAppType = DefaultAppType.copy(
+    display = DefaultAppType.display.copy(fontSize = 31.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
+    headline = DefaultAppType.headline.copy(fontSize = 24.sp, lineHeight = 30.sp),
+    number = DefaultAppType.number.copy(fontSize = 28.sp, lineHeight = 32.sp),
 )
 
 val LocalAppColors = staticCompositionLocalOf { LightAppColors }

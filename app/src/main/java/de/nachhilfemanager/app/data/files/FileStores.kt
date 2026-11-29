@@ -60,7 +60,7 @@ class PdfFileStore(private val context: Context) {
             }
         }
         val pages = try {
-            pageCountOf(tmp)
+            pageCounter(tmp)
         } catch (t: Throwable) {
             tmp.delete()
             throw IllegalArgumentException("\"$name\" ist keine lesbare PDF-Datei", t)
@@ -141,6 +141,10 @@ class PdfFileStore(private val context: Context) {
 
     companion object {
         private val renderMutex = Mutex()
+
+        /** Seitenzahl ermitteln (in Tests austauschbar, da Robolectric kein PDFium enthält). */
+        @Volatile
+        var pageCounter: (File) -> Int = { pageCountOf(it) }
 
         fun pageCountOf(file: File): Int =
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->

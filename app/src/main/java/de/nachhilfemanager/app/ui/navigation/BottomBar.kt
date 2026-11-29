@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.nachhilfemanager.app.ui.components.AccentFab
@@ -127,6 +128,7 @@ fun GlassBottomBar(
             onClick = onPlus,
             size = if (wide) 70.dp else 62.dp,
             modifier = Modifier
+                .testTag("nav_plus")
                 .offset(x = (itemWidth * 2 + fabSlot / 2) - (itemWidth * 5 + fabSlot) / 2, y = (-6).dp)
                 .rotate(plusRotation),
         )
@@ -151,6 +153,7 @@ private fun NavItem(tab: Tab, selected: Boolean, wide: Boolean, width: Dp, onCli
     val labelAlpha by animateFloatAsState(if (selected || wide) 1f else 0f, label = "la")
     Column(
         Modifier
+            .testTag("nav_${tab.name}")
             .width(width)
             .fillMaxHeight()
             .clip(PillShape)

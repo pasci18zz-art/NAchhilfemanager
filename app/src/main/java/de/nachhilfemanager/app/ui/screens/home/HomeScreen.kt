@@ -118,6 +118,7 @@ import de.nachhilfemanager.app.ui.util.appContainer
 import de.nachhilfemanager.app.ui.util.appViewModel
 import de.nachhilfemanager.app.ui.util.dateValue
 import de.nachhilfemanager.app.ui.util.formatLong
+import de.nachhilfemanager.app.ui.util.formatShort
 import de.nachhilfemanager.app.ui.util.greeting
 import de.nachhilfemanager.app.ui.util.minutesToTime
 import de.nachhilfemanager.app.ui.util.pagesText
@@ -286,7 +287,7 @@ private fun CourseDashboard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${LocalDate.now().formatLong()}  ·  ${greeting()}",
+                    if (width == WidthClass.Compact) "${LocalDate.now().formatShort()}  ·  ${greeting()}" else "${LocalDate.now().formatLong()}  ·  ${greeting()}",
                     style = AppTheme.type.body, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -318,7 +319,7 @@ private fun CourseDashboard(
         val gap = 18.dp
         if (width == WidthClass.Compact) {
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                NextLessonHero(state, course)
+                NextLessonHero(state, course, compact = true)
                 StatsRow(state)
                 LastLessonCard(state)
                 StudentsCard(state, vm)
@@ -414,7 +415,7 @@ fun CourseSwitcherSheet(courses: List<CourseEntity>, selectedId: Long, onDismiss
 
 /** Farbige Hero-Karte mit dem nächsten Termin (dekorative Kreise wie im Referenzdesign). */
 @Composable
-private fun NextLessonHero(state: DashboardState, course: CourseEntity) {
+private fun NextLessonHero(state: DashboardState, course: CourseEntity, compact: Boolean = false) {
     val actions = LocalAppActions.current
     val next = state.next
     val base = next?.subjectColor(Color(course.colorArgb)) ?: Color(course.colorArgb)
@@ -476,8 +477,10 @@ private fun NextLessonHero(state: DashboardState, course: CourseEntity) {
                     Icon(Icons.Rounded.Schedule, null, tint = fg.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(next.lesson.timeRange(), style = AppTheme.type.label, color = fg)
-                    Spacer(Modifier.width(16.dp))
-                    StudentAvatarsRow(next.students, Color.White.copy(alpha = 0.3f))
+                    if (!compact) {
+                        Spacer(Modifier.width(16.dp))
+                        StudentAvatarsRow(next.students, Color.White.copy(alpha = 0.3f))
+                    }
                     Spacer(Modifier.weight(1f))
                     HeroButton("Öffnen", Icons.AutoMirrored.Rounded.ArrowForward) { actions.openLesson(next.lesson.id) }
                 }
@@ -549,7 +552,11 @@ private fun LastLessonCard(state: DashboardState) {
     GlassCard(Modifier.fillMaxWidth(), onClick = last?.let { { actions.openLesson(it.lesson.id) } }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("LETZTE STUNDE", style = AppTheme.type.labelSmall, color = colors.textTertiary, modifier = Modifier.weight(1f))
-            if (last != null) Text(relativeDay(last.lesson.dateValue()), style = AppTheme.type.labelSmall, color = colors.textSecondary)
+            if (last != null) {
+                Text(relativeDay(last.lesson.dateValue()), style = AppTheme.type.labelSmall, color = colors.textSecondary)
+                Spacer(Modifier.width(10.dp))
+                de.nachhilfemanager.app.ui.components.StatusBadge(last.lesson.status)
+            }
         }
         Spacer(Modifier.height(12.dp))
         if (last == null) {
@@ -560,10 +567,10 @@ private fun LastLessonCard(state: DashboardState) {
                 IconTile(AppIcons.forKey(last.subject?.iconKey), color, size = 46.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(last.lesson.topic.ifBlank { last.subject?.name ?: "Unterrichtsstunde" }, style = AppTheme.type.title, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${last.lesson.dateValue().formatLong()}  ·  ${last.lesson.timeRange()}", style = AppTheme.type.bodySmall, color = colors.textSecondary, maxLines = 1)
+                    Text(last.lesson.topic.ifBlank { last.subject?.name ?: "Unterrichtsstunde" }, style = AppTheme.type.title, color = colors.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(last.lesson.dateValue().formatLong(), style = AppTheme.type.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(last.lesson.timeRange(), style = AppTheme.type.bodySmall, color = colors.textTertiary, maxLines = 1)
                 }
-                de.nachhilfemanager.app.ui.components.StatusBadge(last.lesson.status)
             }
             if (last.lesson.content.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))

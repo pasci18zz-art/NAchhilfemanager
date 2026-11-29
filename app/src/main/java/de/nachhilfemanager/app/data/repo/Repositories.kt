@@ -76,8 +76,9 @@ class SubjectRepository(private val db: AppDatabase) {
     /** Termine und Materialien bleiben erhalten, verlieren aber die Fachzuordnung. */
     suspend fun delete(id: Long) = dao.delete(id)
 
-    suspend fun seedDefaultsIfEmpty() {
-        if (dao.count() > 0) return
+    /** Atomar (Transaktion), damit gleichzeitige Aufrufe keine doppelten Fächer erzeugen. */
+    suspend fun seedDefaultsIfEmpty() = db.withTransaction {
+        if (dao.count() > 0) return@withTransaction
         dao.insertAll(
             DefaultSubjects.mapIndexed { i, (name, color, icon) ->
                 SubjectEntity(name = name, colorArgb = color, iconKey = icon, sortOrder = i)

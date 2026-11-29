@@ -309,7 +309,7 @@ private fun DocumentActionsSheet(
             AccentButton("Öffnen", { ctl.dismiss(); actions.openReader(listOf(doc.id)) }, icon = Icons.Rounded.Edit, compact = true)
             GlassButton("Exportieren", { saveLauncher.launch(doc.displayName.removeSuffix(".pdf") + " (mit Notizen).pdf") }, icon = Icons.Rounded.FileDownload, compact = true)
             GlassButton("Teilen", {
-                scope.launch {
+                scope.launch(Dispatchers.Main) {
                     val f = runCatching { exportToCache(container, doc) }.getOrNull()
                     if (f == null) {
                         actions.toast("Teilen fehlgeschlagen", true)

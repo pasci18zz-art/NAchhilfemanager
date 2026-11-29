@@ -254,7 +254,7 @@ fun ReaderScreen(ids: List<Long>, index: Int, stylusOnly: Boolean) {
                     onShare = {
                         vm.saveNow()
                         val doc = vm.currentDocument ?: return@TopBar
-                        scope.launch {
+                        scope.launch(Dispatchers.Main) {
                             val f = runCatching { exportToCache(container, doc) }.getOrNull()
                             if (f == null) { actions.toast("Teilen fehlgeschlagen", true); return@launch }
                             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
@@ -550,7 +550,7 @@ private fun WidthPopup(vm: ReaderViewModel, onClearPage: () -> Unit, onClose: ()
 }
 
 @Composable
-private fun ThumbnailRail(session: PdfSession, current: Int, onJump: (Int) -> Unit) {
+private fun ThumbnailRail(session: PdfPages, current: Int, onJump: (Int) -> Unit) {
     val colors = AppTheme.colors
     val listState = rememberLazyListState()
     LaunchedEffect(current) { listState.animateScrollToItem((current - 1).coerceAtLeast(0)) }

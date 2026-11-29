@@ -220,7 +220,7 @@ private fun MonthMode(vm: CalendarViewModel, selected: LocalDate, lessons: List<
     if (wide) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             MonthGrid(selected, byDay, true, { vm.selected.value = it }, Modifier.weight(1.75f).fillMaxHeight().padding(bottom = BottomBarSpace - 20.dp))
-            DayAgenda(selected, byDay[selected.toEpochDay()].orEmpty(), vm, Modifier.weight(1f).fillMaxHeight())
+            DayAgenda(selected, byDay[selected.toEpochDay()].orEmpty(), vm, Modifier.weight(1f).fillMaxHeight().padding(bottom = BottomBarSpace - 20.dp))
         }
     } else {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -351,7 +351,7 @@ private fun DayAgenda(date: LocalDate, lessons: List<LessonWithDetails>, vm: Cal
             }
             Spacer(Modifier.height(4.dp))
             GlassButton("Termin an diesem Tag", { actions.newLesson(vm.courseFilter.value, date) }, icon = Icons.Rounded.Add, compact = true)
-            if (scroll) Spacer(Modifier.height(BottomBarSpace - 30.dp))
+
         }
     }
 }
@@ -371,7 +371,7 @@ private fun DayMode(vm: CalendarViewModel, selected: LocalDate, lessons: List<Le
     if (wide) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             TimeGrid(listOf(selected), lessons, vm, Modifier.weight(1.4f).fillMaxHeight(), compactHeader = false)
-            DayAgenda(selected, lessons, vm, Modifier.weight(1f).fillMaxHeight())
+            DayAgenda(selected, lessons, vm, Modifier.weight(1f).fillMaxHeight().padding(bottom = BottomBarSpace - 20.dp))
         }
     } else {
         TimeGrid(listOf(selected), lessons, vm, Modifier.fillMaxSize(), compactHeader = false)
