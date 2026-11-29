@@ -6,18 +6,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.unit.dp
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFFD9443F),
+    primary = Color(0xFFEC6232),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFDAD5),
-    onPrimaryContainer = Color(0xFF410002),
+    primaryContainer = Color(0xFFFFE2D6),
+    onPrimaryContainer = Color(0xFF4A1500),
     secondary = Color(0xFF5B5F72),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF1B1B1F),
@@ -30,10 +24,10 @@ private val LightColors = lightColorScheme(
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFFF8A80),
-    onPrimary = Color(0xFF5F1412),
-    primaryContainer = Color(0xFF7D2A26),
-    onPrimaryContainer = Color(0xFFFFDAD5),
+    primary = Color(0xFFFF8F62),
+    onPrimary = Color(0xFF4A1500),
+    primaryContainer = Color(0xFF6E2A10),
+    onPrimaryContainer = Color(0xFFFFE2D6),
     secondary = Color(0xFFC3C6D8),
     surface = Color(0xFF23252D),
     onSurface = Color(0xFFE4E4EA),
@@ -48,45 +42,4 @@ private val DarkColors = darkColorScheme(
 @Composable
 fun SkizzeTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
-}
-
-/** Eigene Symbole, die es in den Material-Icons nicht gibt. */
-object SkizzeIcons {
-    val Line: ImageVector by lazy {
-        ImageVector.Builder("Linie", 24.dp, 24.dp, 24f, 24f).apply {
-            path(stroke = SolidColor(Color.Black), strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round) {
-                moveTo(5f, 19f); lineTo(19f, 5f)
-            }
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(5f, 16.6f); arcToRelative(2.4f, 2.4f, 0f, true, true, 0f, 4.8f); arcToRelative(2.4f, 2.4f, 0f, true, true, 0f, -4.8f); close()
-                moveTo(19f, 2.6f); arcToRelative(2.4f, 2.4f, 0f, true, true, 0f, 4.8f); arcToRelative(2.4f, 2.4f, 0f, true, true, 0f, -4.8f); close()
-            }
-        }.build()
-    }
-
-    val Eraser: ImageVector by lazy {
-        ImageVector.Builder("Radierer", 24.dp, 24.dp, 24f, 24f).apply {
-            // Radiergummi (schräg), vordere Hälfte gefüllt
-            path(
-                stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
-                strokeLineJoin = StrokeJoin.Round, strokeLineCap = StrokeCap.Round,
-            ) {
-                moveTo(14.2f, 3.8f); lineTo(20.2f, 9.8f); lineTo(11f, 19f); lineTo(7.4f, 19f); lineTo(4f, 15.6f); lineTo(4f, 14f); close()
-                moveTo(12f, 20f); lineTo(20f, 20f)
-            }
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(8.6f, 9.4f); lineTo(14.6f, 15.4f); lineTo(11f, 19f); lineTo(7.4f, 19f); lineTo(4f, 15.6f); lineTo(4f, 14f); close()
-            }
-        }.build()
-    }
-
-    val Pen: ImageVector by lazy {
-        ImageVector.Builder("Stift", 24.dp, 24.dp, 24f, 24f).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(16.9f, 3.1f); curveTo(17.7f, 2.3f, 19f, 2.3f, 19.8f, 3.1f); lineTo(20.9f, 4.2f)
-                curveTo(21.7f, 5f, 21.7f, 6.3f, 20.9f, 7.1f); lineTo(9.4f, 18.6f); lineTo(4.2f, 20.4f)
-                curveTo(3.8f, 20.5f, 3.5f, 20.2f, 3.6f, 19.8f); lineTo(5.4f, 14.6f); close()
-            }
-        }.build()
-    }
 }

@@ -1,0 +1,518 @@
+package de.nachhilfemanager.skizze.model
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.round
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Darstellungsart eines Strichs – bestimmt auch den Samsung-Notes-Stift beim Export. */
+enum class RKind { PEN, PENCIL, HIGHLIGHT }
+
+/**
+ * Ein darzustellender Strich (Polylinie in Seiteneinheiten, konstante Breite).
+ * Dieselben Striche werden in der App gezeichnet und an Samsung Notes übergeben – so sieht es dort gleich aus.
+ */
+class RStroke(val pts: FloatArray, val width: Float, val color: Int, val kind: RKind)
+
+/** Geometrie aller Elemente: Striche, Formen, Pfeile, Füllungen, Kontrollpunkte, Treffertests. */
+object ItemRender {
+
+    /** Deckkraft des Textmarkers (wird über Weiß verrechnet und unter die Schrift gelegt). */
+    const val HIGHLIGHT_ALPHA = 0.45f
+    /** Bleistift: Samsung Notes zeichnet ihn mit Körnung und höchstens ca. 73 % Deckung. */
+    const val PENCIL_VIEW_ALPHA = 0.75f
+    /** Abstand der Achsen-Teilstriche (≈ ein Kästchen). */
+    const val TICK_SPACING = 18f
+
+    fun strokes(item: Item): List<RStroke> = when (item) {
+        is InkItem -> inkStrokes(item)
+        is ShapeItem -> shapeStrokes(item)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Handschrift
+    // -----------------------------------------------------------------------------------------
+
+    fun fuellerWidth(size: Float, pressure: Float) = size * (0.3f + 0.9f * pressure.coerceIn(0f, 1f))
+
+    private fun inkStrokes(s: InkItem): List<RStroke> {
+        val pts = if (s.pointCount == 1) floatArrayOf(s.x(0), s.y(0), s.x(0) + 0.0625f, s.y(0)) else s.points
+        return when (s.pen) {
+            PenType.STIFT -> listOf(RStroke(pts, s.size, s.color, RKind.PEN))
+            PenType.BLEISTIFT -> listOf(RStroke(pts, s.size, s.color, RKind.PENCIL))
+            PenType.TEXTMARKER -> listOf(RStroke(pts, s.size, composite(s.color, HIGHLIGHT_ALPHA), RKind.HIGHLIGHT))
+            PenType.FUELLER -> fuellerPieces(s, pts)
+        }
+    }
+
+    /**
+     * Füller: Samsungs Stift kennt keine Druckbreite. Der Strich wird daher in Stücke mit je eigener Breite
+     * geteilt (neues Stück, sobald sich die Breite um mehr als 12 % und 0,3 Einheiten ändert) – wie bei drawconvert.
+     */
+    private fun fuellerPieces(s: InkItem, pts: FloatArray): List<RStroke> {
+        val pr = s.pressures
+        val n = pts.size / 2
+        if (pr == null || pr.size != s.pointCount || n < 2) return listOf(RStroke(pts, s.size, s.color, RKind.PEN))
+        val w = FloatArray(n) { fuellerWidth(s.size, pr[it]) }
+        val out = ArrayList<RStroke>()
+        var a = 0
+        while (a < n - 1) {
+            var b = a + 1
+            var lo = min(w[a], w[b]); var hi = max(w[a], w[b])
+            while (b + 1 < n) {
+                val l = min(lo, w[b + 1]); val h = max(hi, w[b + 1])
+                if (h > 1.12f * l && h - l > 0.3f) break
+                lo = l; hi = h; b++
+            }
+            var sum = 0f
+            for (i in a..b) sum += w[i]
+            out += RStroke(pts.copyOfRange(a * 2, (b + 1) * 2), sum / (b - a + 1), s.color, RKind.PEN)
+            a = b
+        }
+        return out
+    }
+
+    /** Farbe mit Deckkraft über Weiß verrechnet (deckend). */
+    fun composite(color: Int, alpha: Float): Int {
+        fun ch(shift: Int) = round(((color ushr shift) and 0xFF) * alpha + 255 * (1 - alpha)).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Formen
+    // -----------------------------------------------------------------------------------------
+
+    private fun shapeStrokes(s: ShapeItem): List<RStroke> {
+        val out = ArrayList<RStroke>()
+        if (s.hasFill) {
+            fillPolygon(s)?.let { poly ->
+                val w = hatchWidth(poly)
+                serpentine(poly, w).forEach { out += RStroke(it, w, s.fillColor, RKind.PEN) }
+                // Randstreifen entlang der Innenkante: schließt die Lücken zwischen Bahnen und Umriss
+                val ring = insetPolygon(poly, w / 2f)
+                out += RStroke(ring + floatArrayOf(ring[0], ring[1]), w, s.fillColor, RKind.PEN)
+            }
+        }
+        outline(s).forEach { out += RStroke(it, s.strokeWidth, s.strokeColor, RKind.PEN) }
+        return out
+    }
+
+    /** Umriss der Form als Polylinien (inkl. Pfeilspitzen und Achsen-Teilstrichen). */
+    fun outline(s: ShapeItem): List<FloatArray> {
+        val p = s.pts
+        return when (s.kind) {
+            ShapeKind.LINE -> withArrows(s, floatArrayOf(p[0], p[1], p[2], p[3]))
+            ShapeKind.CURVE -> withArrows(s, catmullRom(p))
+            ShapeKind.POLYGON -> listOf(closed(p))
+            ShapeKind.ELLIPSE -> listOf(ellipse(p))
+            ShapeKind.AXES -> axes(s)
+        }
+    }
+
+    /** Fläche für die Füllung (geschlossenes Polygon ohne Wiederholung des Startpunkts). */
+    fun fillPolygon(s: ShapeItem): FloatArray? = when (s.kind) {
+        ShapeKind.POLYGON -> s.pts
+        ShapeKind.ELLIPSE -> ellipse(s.pts).let { it.copyOf(it.size - 2) }
+        else -> null
+    }
+
+    private fun closed(p: FloatArray) = p + floatArrayOf(p[0], p[1])
+
+    private fun withArrows(s: ShapeItem, line: FloatArray): List<FloatArray> {
+        val out = arrayListOf(line)
+        val len = arrowLength(s.strokeWidth)
+        if (s.arrowEnd) directionBack(line, fromEnd = true, len)?.let { (dx, dy) ->
+            out += arrowHead(line[line.size - 2], line[line.size - 1], dx, dy, len)
+        }
+        if (s.arrowStart) directionBack(line, fromEnd = false, len)?.let { (dx, dy) ->
+            out += arrowHead(line[0], line[1], dx, dy, len)
+        }
+        return out
+    }
+
+    fun arrowLength(width: Float) = max(10f, 3.4f * width)
+
+    /** Richtung zur Spitze, gemessen über ein Stück der Länge ~[len] vor dem Ende. */
+    private fun directionBack(line: FloatArray, fromEnd: Boolean, len: Float): Pair<Float, Float>? {
+        val n = line.size / 2
+        if (n < 2) return null
+        val tipX = if (fromEnd) line[2 * (n - 1)] else line[0]
+        val tipY = if (fromEnd) line[2 * (n - 1) + 1] else line[1]
+        var bx = tipX; var by = tipY
+        for (k in 1 until n) {
+            val i = if (fromEnd) n - 1 - k else k
+            bx = line[2 * i]; by = line[2 * i + 1]
+            if (hypot(tipX - bx, tipY - by) >= len * 0.6f) break
+        }
+        val dx = tipX - bx; val dy = tipY - by
+        val d = hypot(dx, dy)
+        if (d < 1e-3f) return null
+        return (dx / d) to (dy / d)
+    }
+
+    /** Offene Pfeilspitze als ein Strich: Flügel → Spitze → Flügel. */
+    private fun arrowHead(tx: Float, ty: Float, dx: Float, dy: Float, len: Float): FloatArray {
+        val ang = (27.0 * PI / 180).toFloat()
+        val c = cos(ang); val s = sin(ang)
+        val l1x = dx * c - dy * s; val l1y = dx * s + dy * c
+        val l2x = dx * c + dy * s; val l2y = -dx * s + dy * c
+        return floatArrayOf(tx - len * l1x, ty - len * l1y, tx, ty, tx - len * l2x, ty - len * l2y)
+    }
+
+    /** Ellipse aus Mittelpunkt und zwei konjugierten Halbmessern: p(t) = c + a·cos t + b·sin t (geschlossen). */
+    fun ellipse(p: FloatArray): FloatArray {
+        val cx = p[0]; val cy = p[1]
+        val ax = p[2] - cx; val ay = p[3] - cy
+        val bx = p[4] - cx; val by = p[5] - cy
+        val r = sqrt((ax * ax + ay * ay + bx * bx + by * by) / 2f)
+        val n = (2 * PI * r / 1.5).toInt().coerceIn(24, 900)
+        val out = FloatArray((n + 1) * 2)
+        for (i in 0..n) {
+            val t = (2 * PI * i / n).toFloat()
+            val co = cos(t); val si = sin(t)
+            out[2 * i] = cx + ax * co + bx * si
+            out[2 * i + 1] = cy + ay * co + by * si
+        }
+        return out
+    }
+
+    /** Glatte Kurve durch alle Punkte (zentripetaler Catmull-Rom-Spline), abgetastet in ≤ 1,5 Einheiten. */
+    fun catmullRom(p: FloatArray): FloatArray {
+        val n = p.size / 2
+        if (n < 3) return p
+        val out = FloatList(n * 32)
+        out.add(p[0]); out.add(p[1])
+        fun px(i: Int) = p[2 * i]
+        fun py(i: Int) = p[2 * i + 1]
+        for (i in 0 until n - 1) {
+            val p1x = px(i); val p1y = py(i); val p2x = px(i + 1); val p2y = py(i + 1)
+            val p0x = if (i == 0) 2 * p1x - p2x else px(i - 1)
+            val p0y = if (i == 0) 2 * p1y - p2y else py(i - 1)
+            val p3x = if (i + 1 == n - 1) 2 * p2x - p1x else px(i + 2)
+            val p3y = if (i + 1 == n - 1) 2 * p2y - p1y else py(i + 2)
+            fun knot(ax: Float, ay: Float, bx: Float, by: Float) = max(hypot(bx - ax, by - ay), 1e-3f).pow(0.5f)
+            val t0 = 0f
+            val t1 = t0 + knot(p0x, p0y, p1x, p1y)
+            val t2 = t1 + knot(p1x, p1y, p2x, p2y)
+            val t3 = t2 + knot(p2x, p2y, p3x, p3y)
+            val steps = max(2, ceil(hypot(p2x - p1x, p2y - p1y) / 1.5f).toInt())
+            for (k in 1..steps) {
+                val t = t1 + (t2 - t1) * k / steps
+                fun lerp(a: Float, b: Float, ta: Float, tb: Float) = ((tb - t) * a + (t - ta) * b) / (tb - ta)
+                val a1x = lerp(p0x, p1x, t0, t1); val a1y = lerp(p0y, p1y, t0, t1)
+                val a2x = lerp(p1x, p2x, t1, t2); val a2y = lerp(p1y, p2y, t1, t2)
+                val a3x = lerp(p2x, p3x, t2, t3); val a3y = lerp(p2y, p3y, t2, t3)
+                val b1x = lerp(a1x, a2x, t0, t2); val b1y = lerp(a1y, a2y, t0, t2)
+                val b2x = lerp(a2x, a3x, t1, t3); val b2y = lerp(a2y, a3y, t1, t3)
+                out.add(lerp(b1x, b2x, t1, t2)); out.add(lerp(b1y, b2y, t1, t2))
+            }
+        }
+        return out.toArray()
+    }
+
+    /** Koordinatensystem: zwei Achsen mit Teilstrichen (im selben Strich) und Pfeilspitzen. */
+    private fun axes(s: ShapeItem): List<FloatArray> {
+        val p = s.pts
+        val (ox, oy) = intersection(p) ?: ((p[0] + p[2]) / 2f to (p[1] + p[3]) / 2f)
+        val len = arrowLength(s.strokeWidth)
+        val out = ArrayList<FloatArray>()
+        for (k in 0..1) {
+            val sx = p[4 * k]; val sy = p[4 * k + 1]; val ex = p[4 * k + 2]; val ey = p[4 * k + 3]
+            out += axisWithTicks(sx, sy, ex, ey, ox, oy, len)
+            val d = hypot(ex - sx, ey - sy)
+            if (d > 1e-3f) out += arrowHead(ex, ey, (ex - sx) / d, (ey - sy) / d, len)
+        }
+        return out
+    }
+
+    private fun intersection(p: FloatArray): Pair<Float, Float>? {
+        val x1 = p[0]; val y1 = p[1]; val x2 = p[2]; val y2 = p[3]
+        val x3 = p[4]; val y3 = p[5]; val x4 = p[6]; val y4 = p[7]
+        val den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+        if (abs(den) < 1e-4f) return null
+        val t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den
+        return (x1 + t * (x2 - x1)) to (y1 + t * (y2 - y1))
+    }
+
+    private fun axisWithTicks(sx: Float, sy: Float, ex: Float, ey: Float, ox: Float, oy: Float, arrowLen: Float): FloatArray {
+        val d = hypot(ex - sx, ey - sy)
+        if (d < 1e-3f) return floatArrayOf(sx, sy, ex, ey)
+        val ux = (ex - sx) / d; val uy = (ey - sy) / d
+        val nx = -uy; val ny = ux
+        val tl = 3.5f
+        val out = FloatList(64)
+        out.add(sx); out.add(sy)
+        // Position des Ursprungs entlang der Achse
+        val o = (ox - sx) * ux + (oy - sy) * uy
+        val kMin = ceil((6f - o) / TICK_SPACING).toInt()
+        val kMax = kotlin.math.floor((d - arrowLen - 4f - o) / TICK_SPACING).toInt()
+        for (k in kMin..kMax) {
+            if (k == 0) continue
+            val t = o + k * TICK_SPACING
+            val tx = sx + ux * t; val ty = sy + uy * t
+            out.add(tx); out.add(ty)
+            out.add(tx + nx * tl); out.add(ty + ny * tl)
+            out.add(tx - nx * tl); out.add(ty - ny * tl)
+            out.add(tx); out.add(ty)
+        }
+        out.add(ex); out.add(ey)
+        return out.toArray()
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Füllung: dichte Schlangenlinie aus Stiftstrichen (Samsung Notes kennt keine gefüllten Flächen)
+    // -----------------------------------------------------------------------------------------
+
+    fun hatchWidth(poly: FloatArray): Float {
+        val b = boundsOf(poly)
+        return (min(b[2] - b[0], b[3] - b[1]) / 4f).coerceIn(1.5f, 6f)
+    }
+
+    /**
+     * Füllt das Polygon mit waagerechten Bahnen der Breite [w] (Abstand 0,72·w), die – wo möglich – zu einer
+     * einzigen Schlangenlinie verbunden werden. Die Bahnen bleiben w/2 innerhalb des Randes.
+     */
+    fun serpentine(poly: FloatArray, w: Float): List<FloatArray> {
+        val b = boundsOf(poly)
+        val step = 0.72f * w
+        val result = ArrayList<FloatArray>()
+        var cur = FloatList(64)
+        var reverse = false
+        fun flush() {
+            if (cur.size >= 4) result += cur.toArray()
+            cur = FloatList(64)
+            reverse = false
+        }
+        val ys = ArrayList<Float>()
+        if (b[3] - b[1] <= w) ys += (b[1] + b[3]) / 2f
+        else {
+            var y = b[1] + w / 2f
+            while (y <= b[3] - w / 2f + 1e-3f) { ys += y; y += step }
+            if (ys.isNotEmpty() && b[3] - w / 2f - ys.last() > step * 0.3f) ys += b[3] - w / 2f
+        }
+        for (y in ys) {
+            val xs = scanline(poly, y)
+            // Bei genau einer Bahn: auch am oberen/unteren Rand der Strichbreite messen, damit die runden Enden
+            // an schrägen oder gebogenen Rändern (z. B. oben an der Ellipse) nicht über die Form hinausragen.
+            var lo = if (xs.size == 2) xs[0] else 0f
+            var hi = if (xs.size == 2) xs[1] else 0f
+            if (xs.size == 2) {
+                for (dy in floatArrayOf(-w / 2f + 0.05f, w / 2f - 0.05f)) {
+                    val e = scanline(poly, (y + dy).coerceIn(b[1] + 0.01f, b[3] - 0.01f))
+                    if (e.size == 2) { lo = max(lo, e[0]); hi = min(hi, e[1]) }
+                }
+            }
+            val segs = ArrayList<Pair<Float, Float>>()
+            var i = 0
+            while (i + 1 < xs.size) {
+                val l = if (xs.size == 2) lo else xs[i]
+                val r = if (xs.size == 2) hi else xs[i + 1]
+                var x0 = l + w / 2f; var x1 = r - w / 2f
+                if (x1 < x0) { val m = (l + r) / 2f; x0 = m; x1 = m }
+                if (xs[i + 1] - xs[i] > 0.2f) segs += x0 to x1
+                i += 2
+            }
+            if (segs.size == 1) {
+                val (a, bx) = segs[0]
+                var sx = if (reverse) bx else a
+                var ex = if (reverse) a else bx
+                // Verbindung zur vorigen Bahn nur, wenn sie kurz ist (sonst läge sie außerhalb der Form)
+                if (cur.size >= 2 && abs(cur[cur.size - 2] - sx) > 4f * step + 2 * w) { flush(); sx = a; ex = bx }
+                cur.add(sx); cur.add(y)
+                cur.add(if (ex == sx) ex + 0.0625f else ex); cur.add(y)
+                reverse = !reverse
+            } else {
+                flush()
+                segs.forEach { (x0, x1) -> result += floatArrayOf(x0, y, if (x1 == x0) x1 + 0.0625f else x1, y) }
+            }
+        }
+        flush()
+        return result
+    }
+
+    /** Polygon um [d] nach innen versetzt (Gehrung an den Ecken, begrenzt auf 3·d). */
+    fun insetPolygon(poly: FloatArray, d: Float): FloatArray {
+        val n = poly.size / 2
+        var area = 0f
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            area += poly[2 * i] * poly[2 * j + 1] - poly[2 * j] * poly[2 * i + 1]
+        }
+        val sign = if (area > 0) 1f else -1f // Bildschirmkoordinaten: y nach unten
+        val out = FloatArray(poly.size)
+        for (i in 0 until n) {
+            val p = (i + n - 1) % n; val q = (i + 1) % n
+            fun normal(ax: Float, ay: Float, bx: Float, by: Float): Pair<Float, Float> {
+                val dx = bx - ax; val dy = by - ay
+                val l = max(1e-6f, hypot(dx, dy))
+                // nach innen zeigende Normale
+                return (-dy / l * sign) to (dx / l * sign)
+            }
+            val (n1x, n1y) = normal(poly[2 * p], poly[2 * p + 1], poly[2 * i], poly[2 * i + 1])
+            val (n2x, n2y) = normal(poly[2 * i], poly[2 * i + 1], poly[2 * q], poly[2 * q + 1])
+            var mx = n1x + n2x; var my = n1y + n2y
+            val ml = hypot(mx, my)
+            if (ml < 1e-4f) { mx = n1x; my = n1y } else { mx /= ml; my /= ml }
+            val cosHalf = max(1f / 3f, mx * n1x + my * n1y)
+            out[2 * i] = poly[2 * i] + mx * d / cosHalf
+            out[2 * i + 1] = poly[2 * i + 1] + my * d / cosHalf
+        }
+        return out
+    }
+
+    private fun scanline(poly: FloatArray, y: Float): List<Float> {
+        val n = poly.size / 2
+        val xs = ArrayList<Float>()
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            val yi = poly[2 * i + 1]; val yj = poly[2 * j + 1]
+            if ((yi <= y && yj > y) || (yj <= y && yi > y)) {
+                val xi = poly[2 * i]; val xj = poly[2 * j]
+                xs += xi + (y - yi) * (xj - xi) / (yj - yi)
+            }
+        }
+        xs.sort()
+        return xs
+    }
+
+    fun pointInPolygon(poly: FloatArray, x: Float, y: Float): Boolean {
+        val n = poly.size / 2
+        var inside = false
+        var j = n - 1
+        for (i in 0 until n) {
+            val xi = poly[2 * i]; val yi = poly[2 * i + 1]; val xj = poly[2 * j]; val yj = poly[2 * j + 1]
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Kontrollpunkte (Bearbeiten wie in GoodNotes)
+    // -----------------------------------------------------------------------------------------
+
+    /** Ziehbare Punkte der Form (Paare x, y). */
+    fun handles(s: ShapeItem): FloatArray = when (s.kind) {
+        ShapeKind.ELLIPSE -> {
+            val p = s.pts
+            floatArrayOf(p[2], p[3], p[4], p[5], 2 * p[0] - p[2], 2 * p[1] - p[3], 2 * p[0] - p[4], 2 * p[1] - p[5])
+        }
+        else -> s.pts
+    }
+
+    /** Neue Form, wenn Kontrollpunkt [index] nach (x, y) gezogen wird. */
+    fun moveHandle(s: ShapeItem, index: Int, x: Float, y: Float): ShapeItem {
+        val p = s.pts.copyOf()
+        if (s.kind == ShapeKind.ELLIPSE) {
+            val cx = p[0]; val cy = p[1]
+            when (index) {
+                0 -> { p[2] = x; p[3] = y }
+                1 -> { p[4] = x; p[5] = y }
+                2 -> { p[2] = 2 * cx - x; p[3] = 2 * cy - y }
+                else -> { p[4] = 2 * cx - x; p[5] = 2 * cy - y }
+            }
+        } else {
+            p[2 * index] = x; p[2 * index + 1] = y
+        }
+        return s.copy(pts = p)
+    }
+
+    /** Fügt einer Kurve oder einem Polygon nach Kontrollpunkt [after] einen Punkt hinzu. */
+    fun insertPoint(s: ShapeItem, after: Int, x: Float, y: Float): ShapeItem {
+        val p = s.pts
+        val out = FloatArray(p.size + 2)
+        System.arraycopy(p, 0, out, 0, (after + 1) * 2)
+        out[(after + 1) * 2] = x; out[(after + 1) * 2 + 1] = y
+        System.arraycopy(p, (after + 1) * 2, out, (after + 2) * 2, p.size - (after + 1) * 2)
+        return s.copy(pts = out)
+    }
+
+    /** Entfernt einen Kontrollpunkt (Kurve ≥ 2, Polygon ≥ 3 Punkte bleiben). */
+    fun removePoint(s: ShapeItem, index: Int): ShapeItem? {
+        val n = s.pts.size / 2
+        val min = if (s.kind == ShapeKind.POLYGON) 3 else 2
+        if (s.kind != ShapeKind.CURVE && s.kind != ShapeKind.POLYGON || n <= min) return null
+        val out = FloatArray(s.pts.size - 2)
+        System.arraycopy(s.pts, 0, out, 0, index * 2)
+        System.arraycopy(s.pts, (index + 1) * 2, out, index * 2, s.pts.size - (index + 1) * 2)
+        return s.copy(pts = out)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Treffer, Grenzen, Stichproben
+    // -----------------------------------------------------------------------------------------
+
+    fun boundsOf(pts: FloatArray): FloatArray {
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (i in 0 until pts.size / 2) {
+            val x = pts[2 * i]; val y = pts[2 * i + 1]
+            l = min(l, x); t = min(t, y); r = max(r, x); b = max(b, y)
+        }
+        return floatArrayOf(l, t, r, b)
+    }
+
+    /** Begrenzung der gezeichneten Striche inkl. halber Strichbreite. */
+    fun bounds(strokes: List<RStroke>): FloatArray {
+        var l = Float.MAX_VALUE; var t = Float.MAX_VALUE; var r = -Float.MAX_VALUE; var b = -Float.MAX_VALUE
+        for (s in strokes) {
+            val bb = boundsOf(s.pts); val h = s.width / 2
+            l = min(l, bb[0] - h); t = min(t, bb[1] - h); r = max(r, bb[2] + h); b = max(b, bb[3] + h)
+        }
+        return floatArrayOf(l, t, r, b)
+    }
+
+    fun polylineDistance(pts: FloatArray, x: Float, y: Float): Float {
+        val n = pts.size / 2
+        if (n == 1) return hypot(pts[0] - x, pts[1] - y)
+        var best = Float.MAX_VALUE
+        for (i in 0 until n - 1) best = min(best, segDist(x, y, pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3]))
+        return best
+    }
+
+    private fun segDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+        val vx = bx - ax; val vy = by - ay
+        val len2 = vx * vx + vy * vy
+        if (len2 < 1e-9f) return hypot(px - ax, py - ay)
+        val t = (((px - ax) * vx + (py - ay) * vy) / len2).coerceIn(0f, 1f)
+        return hypot(px - (ax + t * vx), py - (ay + t * vy))
+    }
+
+    /** Berührt der Kreis (x, y, r) das Element? Gefüllte Formen zählen auch innen. */
+    fun hitTest(item: Item, strokes: List<RStroke>, x: Float, y: Float, r: Float): Boolean {
+        val bb = bounds(strokes)
+        if (x < bb[0] - r || x > bb[2] + r || y < bb[1] - r || y > bb[3] + r) return false
+        for (s in strokes) if (polylineDistance(s.pts, x, y) <= r + s.width / 2) return true
+        if (item is ShapeItem && item.hasFill) fillPolygon(item)?.let { if (pointInPolygon(it, x, y)) return true }
+        return false
+    }
+
+    /** Stichprobe der Punkte eines Elements (für die Lasso-Auswahl). */
+    fun samples(strokes: List<RStroke>): FloatArray {
+        val out = FloatList(256)
+        for (s in strokes) {
+            val n = s.pts.size / 2
+            val step = max(1, n / 40)
+            var i = 0
+            while (i < n) { out.add(s.pts[2 * i]); out.add(s.pts[2 * i + 1]); i += step }
+            out.add(s.pts[2 * (n - 1)]); out.add(s.pts[2 * (n - 1) + 1])
+        }
+        return out.toArray()
+    }
+
+    fun angleSnap(x0: Float, y0: Float, x1: Float, y1: Float, toleranceDeg: Float = 4f): Pair<Float, Float> {
+        val ang = atan2(y1 - y0, x1 - x0)
+        val stepRad = (PI / 4).toFloat()
+        val snapped = round(ang / stepRad) * stepRad
+        if (abs(ang - snapped) > toleranceDeg * PI.toFloat() / 180f) return x1 to y1
+        val d = hypot(x1 - x0, y1 - y0)
+        return (x0 + d * cos(snapped)) to (y0 + d * sin(snapped))
+    }
+}

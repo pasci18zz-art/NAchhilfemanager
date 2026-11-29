@@ -21,6 +21,7 @@ class SdocxStroke(
     val xy: DoubleArray,
     val size: Double,
     val color: Int,
+    val pen: SdocxPen = SdocxPen.PEN,
 ) {
     init {
         require(xy.size % 2 == 0) { "xy muss Paare enthalten" }
@@ -29,6 +30,26 @@ class SdocxStroke(
     val pointCount: Int get() = xy.size / 2
     fun x(i: Int) = xy[i * 2]
     fun y(i: Int) = xy[i * 2 + 1]
+}
+
+/**
+ * Samsung-Notes-Stifte, die geschrieben werden können (beide von drawconvert auf einem Gerät geprüft).
+ * [nameId]/[settingId] sind die IDs in der String-Tabelle von note.note, [flex2000] der Stiftparameter (§3.7).
+ */
+enum class SdocxPen(
+    val samsungName: String,
+    val nameId: Int,
+    val setting: String,
+    val settingId: Int,
+    val flex2000: Float,
+) {
+    /** „Stift“ (InkPen2) */
+    PEN("com.samsung.android.sdk.pen.pen.preload.InkPen2", 0, "9;", 1, 0.33f),
+    /** „Bleistift“ (Pencil2) – mit Körnung, deckt höchstens ca. 73 % */
+    PENCIL("com.samsung.android.sdk.pen.pen.preload.Pencil2", 2, "15;", 3, java.lang.Float.intBitsToFloat(0x3EF15AE4));
+
+    /** Rand des gezeichneten Bereichs (§8): InkPen2 gemessen, Pencil2 wie BrushPen angenommen. */
+    fun pad(size: Double) = if (this == PEN) size / 2 + 4 else size + 4
 }
 
 /**
@@ -62,12 +83,6 @@ object SdocxWriter {
     private const val MEDIA_INFO_VERSION = 5500
     private const val UUID_EPOCH = 0x01B21DD213814000L
 
-    // Stift (InkPen2) so, wie Samsung Notes ihn speichert (§3.7)
-    private const val PEN_NAME = "com.samsung.android.sdk.pen.pen.preload.InkPen2"
-    private const val PEN_NAME_ID = 0
-    private const val PEN_SETTING = "9;"
-    private const val PEN_SETTING_ID = 1
-    private const val PEN_FLEX_2000 = 0.33f
     private const val STROKE_MASK1 = 0x0425      // kompakte Punkte + Neigung/Ausrichtung
     private const val STROKE_FLEX_MASK = 0x258E  // Einstellung, Farbe, Größe, Stiftname, 0x100, 0x400, 0x2000
     private const val PEN_TILT = 0.506f
@@ -151,7 +166,11 @@ object SdocxWriter {
         val mainPage = buildPage(ids.uuid(now), pageWidth, pageHeight, background, objects, now, ids)
         val blankPage = buildPage(ids.uuid(now), PAGE_WIDTH, PAGE_HEIGHT, background, emptyList(), now, ids)
         val pages = listOf(mainPage, blankPage)
-        val note = buildNoteFile(title, pages, now, ids)
+        val pens = buildList {
+            add(SdocxPen.PEN)
+            if (strokes.any { it.pen == SdocxPen.PENCIL }) add(SdocxPen.PENCIL)
+        }
+        val note = buildNoteFile(title, pages, now, ids, pens)
         val noteWidth = pages.maxOf { it.width }
         val noteHeight = pages.sumOf { it.height } + NOTE_VERTICAL_PADDING
         val endTag = buildEndTag(noteWidth, noteHeight, now, now)
@@ -248,9 +267,10 @@ object SdocxWriter {
         geometry.u16(2)
         val geometryBytes = geometry.toByteArray()
 
+        val pen = stroke.pen
         val flexible = ByteWriter()
-        flexible.u32(PEN_SETTING_ID).u32(stroke.color).f32(size.toFloat()).u32(PEN_NAME_ID)
-            .f32(size.toFloat()).u32(1).f32(PEN_FLEX_2000)
+        flexible.u32(pen.settingId).u32(stroke.color).f32(size.toFloat()).u32(pen.nameId)
+            .f32(size.toFloat()).u32(1).f32(pen.flex2000)
         val flexibleBytes = flexible.toByteArray()
         val flexibleOffset = 20 + geometryBytes.size
 
@@ -270,7 +290,7 @@ object SdocxWriter {
         val hash = identityHash(objectId, saveTime)
         val obj = ByteWriter()
         obj.u8(1).u16(0).u32(payload.size + 32).bytes(payload).bytes(hash)
-        return PackedObject(obj.toByteArray(), hash, rect, size / 2 + 4)
+        return PackedObject(obj.toByteArray(), hash, rect, pen.pad(size))
     }
 
     // -----------------------------------------------------------------------------------------
@@ -308,7 +328,7 @@ object SdocxWriter {
         val propertyOffset = 0x80
         var drawnRect: DoubleArray? = null
         for (o in objects) {
-            val p = o.pad // InkPen2: halbe Breite + 4 Einheiten
+            val p = o.pad // InkPen2: halbe Breite + 4 Einheiten, Pencil2: Breite + 4
             val r = doubleArrayOf(o.rect[0] - p, o.rect[1] - p, o.rect[2] + p, o.rect[3] + p)
             drawnRect = drawnRect?.let {
                 doubleArrayOf(min(it[0], r[0]), min(it[1], r[1]), max(it[2], r[2]), max(it[3], r[3]))
@@ -373,7 +393,7 @@ object SdocxWriter {
         return ByteWriter().u32(bytes.size).bytes(bytes).toByteArray()
     }
 
-    private fun buildNoteFile(title: String, pages: List<Page>, now: Long, ids: IdSource): NoteFile {
+    private fun buildNoteFile(title: String, pages: List<Page>, now: Long, ids: IdSource, pens: List<SdocxPen>): NoteFile {
         val width = pages.maxOf { it.width }
         val height = pages.sumOf { it.height } + NOTE_VERTICAL_PADDING
         val titleObject = buildTextObject(ids.uuid(now), now, buildTitleShape(title))
@@ -384,7 +404,8 @@ object SdocxWriter {
         data.u32(titleObject.size).bytes(titleObject).u32(bodyObject.size).bytes(bodyObject)
         data.u32(pages[0].width).u32(pages[0].height) // Kopf-Flag 0x8: Seitengröße
         val optionalOffset = data.size
-        val strings = listOf(PEN_SETTING_ID to PEN_SETTING, PEN_NAME_ID to PEN_NAME).sortedByDescending { it.first }
+        // String-Tabelle mit absteigenden IDs, wie Samsung sie schreibt: (3,"15;") (2,Pencil2) (1,"9;") (0,InkPen2)
+        val strings = pens.flatMap { listOf(it.settingId to it.setting, it.nameId to it.samsungName) }.sortedByDescending { it.first }
         data.i32(0).i32(-1).u64(0).bytes(buildStringIdBlock(strings)).i32(0).bytes(CURRENT_PEN_INFO).i32(2).i32(2)
         val full = data.toByteArray()
         patchU32(full, 0, optionalOffset)

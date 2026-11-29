@@ -1,0 +1,299 @@
+package de.nachhilfemanager.skizze.model
+
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Affine Abbildung x' = a·x + c·y + e, y' = b·x + d·y + f (wie android.graphics.Matrix). */
+class Affine(val a: Float, val b: Float, val c: Float, val d: Float, val e: Float, val f: Float) {
+    fun mapX(x: Float, y: Float) = a * x + c * y + e
+    fun mapY(x: Float, y: Float) = b * x + d * y + f
+
+    fun apply(pts: FloatArray): FloatArray {
+        val out = FloatArray(pts.size)
+        for (i in 0 until pts.size / 2) {
+            val x = pts[2 * i]; val y = pts[2 * i + 1]
+            out[2 * i] = mapX(x, y); out[2 * i + 1] = mapY(x, y)
+        }
+        return out
+    }
+
+    /** Mittlerer Skalierungsfaktor (für Strichbreiten). */
+    val scale: Float get() = sqrt(abs(a * d - b * c))
+
+    companion object {
+        val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
+        fun translate(dx: Float, dy: Float) = Affine(1f, 0f, 0f, 1f, dx, dy)
+        fun scale(sx: Float, sy: Float, px: Float, py: Float) = Affine(sx, 0f, 0f, sy, px - sx * px, py - sy * py)
+        fun rotate(rad: Float, px: Float, py: Float): Affine {
+            val co = cos(rad); val si = sin(rad)
+            return Affine(co, si, -si, co, px - co * px + si * py, py - si * px - co * py)
+        }
+    }
+}
+
+/** Stiftarten wie in Samsung Notes. */
+enum class PenType(val label: String) {
+    FUELLER("Füller"),
+    STIFT("Stift"),
+    BLEISTIFT("Bleistift"),
+    TEXTMARKER("Textmarker"),
+}
+
+/** Ein Element auf der Seite: Handschrift oder Form. Elemente sind unveränderlich. */
+sealed class Item {
+    abstract val id: Long
+    abstract fun transformed(m: Affine): Item
+    abstract fun recolored(color: Int): Item
+    abstract fun withId(newId: Long): Item
+}
+
+/**
+ * Handschrift in Samsung-Notes-Seiteneinheiten (Standardseite 720 × 1018).
+ * [points] sind Paare (x, y), [pressures] (nur beim Füller) der S-Pen-Druck je Punkt.
+ */
+class InkItem(
+    override val id: Long,
+    val pen: PenType,
+    val color: Int,
+    val size: Float,
+    val points: FloatArray,
+    val pressures: FloatArray? = null,
+) : Item() {
+    val pointCount: Int get() = points.size / 2
+    fun x(i: Int) = points[2 * i]
+    fun y(i: Int) = points[2 * i + 1]
+
+    override fun transformed(m: Affine) = InkItem(id, pen, color, size * m.scale, m.apply(points), pressures)
+    override fun recolored(color: Int) = InkItem(id, pen, color, size, points, pressures)
+    override fun withId(newId: Long) = InkItem(newId, pen, color, size, points, pressures)
+
+    /** Teilstück (Punkte from..to) als eigener Strich – für den Bereichs-Radierer. */
+    fun slice(newId: Long, from: Int, to: Int) = InkItem(
+        newId, pen, color, size,
+        points.copyOfRange(from * 2, (to + 1) * 2),
+        pressures?.copyOfRange(from, to + 1),
+    )
+}
+
+/**
+ * Form mit Kontrollpunkten [pts] (Paare x, y):
+ * - LINE: Start, Ende · CURVE: Punkte, durch die die Kurve läuft · POLYGON: Ecken (geschlossen)
+ * - ELLIPSE: Mittelpunkt, Halbachse a, Halbachse b (konjugierte Halbmesser – bleibt bei Drehen/Verzerren exakt)
+ * - AXES: x-Achse (Start, Ende), y-Achse (Start, Ende)
+ */
+enum class ShapeKind { LINE, CURVE, POLYGON, ELLIPSE, AXES }
+
+class ShapeItem(
+    override val id: Long,
+    val kind: ShapeKind,
+    val pts: FloatArray,
+    val strokeColor: Int,
+    val strokeWidth: Float,
+    /** Füllfarbe (deckend) oder 0 für keine Füllung. */
+    val fillColor: Int = 0,
+    val arrowStart: Boolean = false,
+    val arrowEnd: Boolean = false,
+) : Item() {
+    val canFill: Boolean get() = kind == ShapeKind.POLYGON || kind == ShapeKind.ELLIPSE
+    val canArrow: Boolean get() = kind == ShapeKind.LINE || kind == ShapeKind.CURVE
+    val hasFill: Boolean get() = canFill && fillColor != 0
+
+    fun copy(
+        pts: FloatArray = this.pts,
+        strokeColor: Int = this.strokeColor,
+        strokeWidth: Float = this.strokeWidth,
+        fillColor: Int = this.fillColor,
+        arrowStart: Boolean = this.arrowStart,
+        arrowEnd: Boolean = this.arrowEnd,
+        id: Long = this.id,
+    ) = ShapeItem(id, kind, pts, strokeColor, strokeWidth, fillColor, arrowStart, arrowEnd)
+
+    override fun transformed(m: Affine) = copy(pts = m.apply(pts), strokeWidth = strokeWidth * m.scale)
+    override fun recolored(color: Int) = copy(strokeColor = color)
+    override fun withId(newId: Long) = copy(id = newId)
+}
+
+/** Seitenformat. Maße wie in Samsung Notes. */
+enum class PageFormat(val width: Int, val height: Int) {
+    PORTRAIT(720, 1018),
+    LANDSCAPE(1018, 720),
+}
+
+/** Hilfshintergrund – nur in dieser App sichtbar, er wird nicht an Samsung Notes übertragen. */
+enum class PageBackground { PLAIN, GRID, LINES, DOTS }
+
+/** Die aktuelle Skizze: eine Seite mit Elementen (Reihenfolge = Zeichenreihenfolge). */
+class SketchDocument(
+    var format: PageFormat = PageFormat.PORTRAIT,
+    val items: MutableList<Item> = mutableListOf(),
+) {
+    private var nextId = (items.maxOfOrNull { it.id } ?: 0L) + 1L
+
+    fun newId(): Long = nextId++
+
+    /** Nach dem Wiederherstellen eines Stands: IDs dürfen nicht doppelt vergeben werden. */
+    fun ensureIdsAbove(max: Long) { if (nextId <= max) nextId = max + 1 }
+
+    val isEmpty: Boolean get() = items.isEmpty()
+
+    fun indexOf(id: Long): Int = items.indexOfFirst { it.id == id }
+    fun find(id: Long): Item? = items.firstOrNull { it.id == id }
+
+    fun writeTo(out: OutputStream) {
+        val d = DataOutputStream(out.buffered())
+        d.writeInt(MAGIC)
+        d.writeInt(VERSION)
+        d.writeByte(format.ordinal)
+        d.writeInt(items.size)
+        for (item in items) {
+            d.writeLong(item.id)
+            when (item) {
+                is InkItem -> {
+                    d.writeByte(0)
+                    d.writeByte(item.pen.ordinal)
+                    d.writeInt(item.color)
+                    d.writeFloat(item.size)
+                    d.writeInt(item.pointCount)
+                    for (v in item.points) d.writeFloat(v)
+                    d.writeBoolean(item.pressures != null)
+                    item.pressures?.forEach { d.writeFloat(it) }
+                }
+                is ShapeItem -> {
+                    d.writeByte(1)
+                    d.writeByte(item.kind.ordinal)
+                    d.writeInt(item.strokeColor)
+                    d.writeFloat(item.strokeWidth)
+                    d.writeInt(item.fillColor)
+                    d.writeBoolean(item.arrowStart)
+                    d.writeBoolean(item.arrowEnd)
+                    d.writeInt(item.pts.size / 2)
+                    for (v in item.pts) d.writeFloat(v)
+                }
+            }
+        }
+        d.flush()
+    }
+
+    companion object {
+        private const val MAGIC = 0x534B5A31 // "SKZ1"
+        private const val VERSION = 2
+
+        fun readFrom(input: InputStream): SketchDocument {
+            val d = DataInputStream(input.buffered())
+            require(d.readInt() == MAGIC) { "Keine Skizzendatei" }
+            val version = d.readInt()
+            require(version <= VERSION) { "Skizzenformat $version wird nicht unterstützt" }
+            val format = PageFormat.entries[d.readByte().toInt()]
+            val n = d.readInt()
+            val list = ArrayList<Item>(n)
+            repeat(n) {
+                val id = d.readLong()
+                if (version == 1) {
+                    // Version 1: nur Stiftstriche
+                    val color = d.readInt()
+                    val size = d.readFloat()
+                    val pc = d.readInt()
+                    list.add(InkItem(id, PenType.STIFT, color, size, FloatArray(pc * 2) { d.readFloat() }))
+                } else {
+                    when (d.readByte().toInt()) {
+                        0 -> {
+                            val pen = PenType.entries[d.readByte().toInt()]
+                            val color = d.readInt()
+                            val size = d.readFloat()
+                            val pc = d.readInt()
+                            val pts = FloatArray(pc * 2) { d.readFloat() }
+                            val pr = if (d.readBoolean()) FloatArray(pc) { d.readFloat() } else null
+                            list.add(InkItem(id, pen, color, size, pts, pr))
+                        }
+                        else -> {
+                            val kind = ShapeKind.entries[d.readByte().toInt()]
+                            val stroke = d.readInt()
+                            val width = d.readFloat()
+                            val fill = d.readInt()
+                            val a0 = d.readBoolean()
+                            val a1 = d.readBoolean()
+                            val pc = d.readInt()
+                            list.add(ShapeItem(id, kind, FloatArray(pc * 2) { d.readFloat() }, stroke, width, fill, a0, a1))
+                        }
+                    }
+                }
+            }
+            return SketchDocument(format, list)
+        }
+    }
+}
+
+/** Ausdünnen und Glätten der Rohpunkte eines Stiftstrichs. */
+object StrokeGeometry {
+
+    /** Entfernt Punkte näher als [minDistance] am letzten behaltenen Punkt. Liefert die behaltenen Indizes. */
+    fun thinIndices(xy: FloatArray, minDistance: Float): IntArray {
+        val n = xy.size / 2
+        if (n <= 2) return IntArray(n) { it }
+        val keep = ArrayList<Int>(n)
+        keep.add(0)
+        var lx = xy[0]; var ly = xy[1]
+        val md2 = minDistance * minDistance
+        for (i in 1 until n - 1) {
+            val dx = xy[i * 2] - lx; val dy = xy[i * 2 + 1] - ly
+            if (dx * dx + dy * dy >= md2) { keep.add(i); lx = xy[i * 2]; ly = xy[i * 2 + 1] }
+        }
+        keep.add(n - 1)
+        return keep.toIntArray()
+    }
+
+    /**
+     * Glättet mit quadratischen Bézierkurven durch die Mittelpunkte und tastet in Schritten ≤ [step] ab.
+     * [values] (z. B. Druck) wird mitinterpoliert. Start und Ende bleiben exakt.
+     */
+    fun smooth(xy: FloatArray, values: FloatArray?, step: Float = 0.75f): Pair<FloatArray, FloatArray?> {
+        val n = xy.size / 2
+        if (n <= 2) return xy to values
+        val out = FloatList(xy.size * 2)
+        val outV = if (values != null) FloatList(n * 2) else null
+        out.add(xy[0]); out.add(xy[1]); outV?.add(values!![0])
+        var sx = xy[0]; var sy = xy[1]
+        var sv = values?.get(0) ?: 0f
+        for (i in 1 until n - 1) {
+            val cx = xy[i * 2]; val cy = xy[i * 2 + 1]
+            val last = i == n - 2
+            val ex = if (last) xy[(i + 1) * 2] else (cx + xy[(i + 1) * 2]) / 2f
+            val ey = if (last) xy[(i + 1) * 2 + 1] else (cy + xy[(i + 1) * 2 + 1]) / 2f
+            val cv = values?.get(i) ?: 0f
+            val ev = if (values == null) 0f else if (last) values[i + 1] else (cv + values[i + 1]) / 2f
+            val len = kotlin.math.hypot(cx - sx, cy - sy) + kotlin.math.hypot(ex - cx, ey - cy)
+            val steps = max(1, kotlin.math.ceil(len / step).toInt())
+            for (k in 1..steps) {
+                val t = k.toFloat() / steps
+                val u = 1f - t
+                out.add(u * u * sx + 2 * u * t * cx + t * t * ex)
+                out.add(u * u * sy + 2 * u * t * cy + t * t * ey)
+                outV?.add(u * u * sv + 2 * u * t * cv + t * t * ev)
+            }
+            sx = ex; sy = ey; sv = ev
+        }
+        return out.toArray() to outV?.toArray()
+    }
+}
+
+class FloatList(capacity: Int = 256) {
+    private var data = FloatArray(max(capacity, 8))
+    var size = 0
+        private set
+
+    fun add(v: Float) {
+        if (size == data.size) data = data.copyOf(size * 2)
+        data[size++] = v
+    }
+
+    operator fun get(i: Int) = data[i]
+    fun clear() { size = 0 }
+    fun toArray(): FloatArray = data.copyOf(size)
+}
