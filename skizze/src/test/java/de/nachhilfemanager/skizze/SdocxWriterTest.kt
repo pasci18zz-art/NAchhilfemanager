@@ -261,6 +261,50 @@ class SdocxWriterTest {
         assertEquals("1d800000", hex(page.copyOfRange(s + 36, s + 40)))
     }
 
+    /** Textmarker (Marker3) und als Form markierte Striche: Masken, Feldgrößen, String-Tabelle. */
+    @Test
+    fun markerAndShapeFlagLayout() {
+        val marker = SdocxStroke(SdocxWriter.densify(doubleArrayOf(50.0, 50.0, 200.0, 50.0)), 14.0, 0x66FFE600, de.nachhilfemanager.skizze.sdocx.SdocxPen.MARKER)
+        val shape = SdocxStroke(SdocxWriter.densify(doubleArrayOf(50.0, 100.0, 200.0, 100.0, 200.0, 200.0)), 2.0, -16777216, shape = true)
+        val built = SdocxWriter.build("t", 720, 1018, -1, listOf(marker, shape), now, uniqueIds(), markShapes = true)
+        val page = built.entries[1].data
+        val b = le(page)
+        var o = b.getInt(0) + 4 + 102
+        // 1) Marker3
+        val size1 = b.getInt(o + 3)
+        val s1 = o + 7 + 121
+        assertEquals(121, b.getInt(o + 7))
+        assertEquals("026504", hex(page.copyOfRange(s1 + 10, s1 + 13)))
+        assertEquals("048e240000", hex(page.copyOfRange(s1 + 13, s1 + 18)))
+        val n1 = b.getShort(s1 + 18).toInt()
+        val flex1 = b.getInt(s1 + 6)
+        assertEquals(12 * n1 + 42, flex1)
+        assertEquals(flex1 + 24, b.getInt(s1)) // Einstellung, Farbe, Größe, Name, 1, Parameter
+        assertEquals(5, b.getInt(s1 + flex1)); assertEquals(0x66FFE600, b.getInt(s1 + flex1 + 4)); assertEquals(4, b.getInt(s1 + flex1 + 12))
+        o += 7 + size1
+        // 2) Form-Markierung: Basis mit Drehung + Zusatzdaten „extra_key_stroke_shape = 1“
+        val base = o + 7
+        assertEquals(157, b.getInt(base))
+        assertEquals(105, b.getInt(base + 6))
+        assertEquals("0421600000", hex(page.copyOfRange(base + 13, base + 18)))
+        assertEquals(0f, b.getFloat(base + 105), 0f)
+        assertEquals(2, page[base + 109].toInt()); assertEquals(1, b.getShort(base + 110).toInt()); assertEquals(23, b.getShort(base + 112).toInt())
+        assertEquals("extra_key_stroke_shape", String(page.copyOfRange(base + 114, base + 136), Charsets.US_ASCII))
+        assertEquals(0, page[base + 136].toInt()); assertEquals(1, b.getInt(base + 137))
+        assertEquals(720, b.getInt(base + 149)); assertEquals(1018, b.getInt(base + 153))
+        // String-Tabelle enthält Marker3
+        val note = built.entries.first { it.name == "note.note" }.data
+        val needle = "Marker3".toByteArray(Charsets.UTF_16LE)
+        assertTrue((0..note.size - needle.size).any { i -> needle.indices.all { note[i + it] == needle[it] } })
+        // Prüfsummen weiterhin stimmig
+        hashChainIsConsistentFor(built)
+    }
+
+    private fun hashChainIsConsistentFor(built: SdocxWriter.Built) {
+        val note = built.entries.first { it.name == "note.note" }.data
+        assertArrayEquals(SdocxWriter.sha256(note.copyOfRange(0, note.size - 32)), note.copyOfRange(note.size - 32, note.size))
+    }
+
     /** Schreibt Eingabe und Ergebnis für den Byte-Vergleich mit dem JavaScript-Original. */
     @Test
     fun writeGoldenFiles() {

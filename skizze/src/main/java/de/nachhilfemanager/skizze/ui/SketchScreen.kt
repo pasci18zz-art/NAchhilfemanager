@@ -1,10 +1,14 @@
 package de.nachhilfemanager.skizze.ui
 
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -33,44 +37,39 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AddCircleOutline
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
-import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CopyAll
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.East
 import androidx.compose.material.icons.rounded.FlipToBack
 import androidx.compose.material.icons.rounded.FlipToFront
 import androidx.compose.material.icons.rounded.FormatColorFill
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SpaceBar
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.KeyboardReturn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,27 +80,38 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import de.nachhilfemanager.skizze.SketchViewModel
+import de.nachhilfemanager.skizze.export.NotesExport
+import de.nachhilfemanager.skizze.model.HandwritingCleanup
+import de.nachhilfemanager.skizze.model.InkItem
 import de.nachhilfemanager.skizze.model.ItemRender
-import de.nachhilfemanager.skizze.model.PageBackground
 import de.nachhilfemanager.skizze.model.PageFormat
+import de.nachhilfemanager.skizze.recognize.InkRecognition
 import kotlin.math.roundToInt
 
 /** Aktionen, die Android-Kontext brauchen (Samsung Notes öffnen, Zwischenablage, Teilen). */
@@ -113,6 +123,9 @@ interface SketchActions {
 
 /** Dialoge, die die Aktivität nach einem Export anzeigen lässt. */
 enum class ExportDialog { NONE, NOTES_HINT, NOTES_FALLBACK }
+
+/** Was in einem Werkzeug-Pop-up angezeigt wird. */
+private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE }
 
 @Composable
 fun SketchScreen(
@@ -127,19 +140,44 @@ fun SketchScreen(
     val dark = isSystemInDarkTheme()
     val density = LocalDensity.current
     var view by remember { mutableStateOf<SketchView?>(null) }
-    var openPanel by remember { mutableStateOf<Tool?>(null) }
-    val toolCenters = remember { mutableStateMapOf<Tool, Float>() }
+    var openPanel by remember { mutableStateOf<Panel?>(null) }
+    val anchors = remember { mutableStateMapOf<Panel, Float>() }
     var toolbarBottom by remember { mutableStateOf(0f) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var confirmClear by remember { mutableStateOf(false) }
     var pendingFormat by remember { mutableStateOf<PageFormat?>(null) }
     var showHelp by remember { mutableStateOf(false) }
+    var fullscreen by remember { mutableStateOf(false) }
+    var cleanup by remember { mutableStateOf<List<InkItem>?>(null) }
+    var recognize by remember { mutableStateOf<List<InkItem>?>(null) }
     var lastFormat by remember { mutableStateOf(vm.format) }
     val seenVersion = remember { intArrayOf(-1) }
 
+    FullscreenEffect(fullscreen)
+
+    fun toolPanel(t: Tool) = when (t) {
+        Tool.PEN -> Panel.PEN; Tool.HIGHLIGHTER -> Panel.HIGHLIGHTER; Tool.ERASER -> Panel.ERASER
+        Tool.SELECT -> Panel.SELECT; Tool.SHAPES -> Panel.SHAPES; Tool.LASER -> Panel.LASER
+    }
+
+    /** Wie in Samsung Notes: Werkzeug antippen = auswählen, nochmal antippen = Einstellungen. */
     fun onTool(t: Tool) {
-        if (vm.config.tool == t) openPanel = if (openPanel == t) null else t
+        if (vm.config.tool == t) openPanel = if (openPanel == toolPanel(t)) null else toolPanel(t)
         else { vm.selectTool(t); openPanel = null }
+    }
+
+    fun startToText() {
+        openPanel = null
+        val ink = view?.inkTargets().orEmpty()
+        if (ink.isEmpty()) return
+        recognize = ink
+    }
+
+    fun startCleanup() {
+        openPanel = null
+        val ink = view?.inkTargets().orEmpty()
+        if (ink.isEmpty()) return
+        cleanup = ink
     }
 
     Box(
@@ -149,11 +187,12 @@ fun SketchScreen(
             .onSizeChanged { rootSize = it },
     ) {
         Column(Modifier.fillMaxSize()) {
-            // --- Obere Leisten wie in Samsung Notes: Titelzeile + Werkzeugleiste ---
-            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-                    TopBar(
+                    if (!fullscreen) TopBar(
                         vm = vm, busy = busy, actions = actions,
+                        onPage = { openPanel = if (openPanel == Panel.PAGE) null else Panel.PAGE },
+                        onPageAnchor = { anchors[Panel.PAGE] = it },
                         onPaste = {
                             view?.let { v ->
                                 if (vm.config.tool != Tool.SELECT) vm.selectTool(Tool.SELECT)
@@ -161,17 +200,22 @@ fun SketchScreen(
                             }
                         },
                         onClear = { confirmClear = true },
-                        onFormat = { f -> if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) },
+                        onFullscreen = { fullscreen = true; openPanel = null },
                         onHelp = { showHelp = true },
                     )
-                    ToolRow(
+                    if (!vm.config.readMode) ToolRow(
                         vm = vm,
                         openPanel = openPanel,
+                        fullscreen = fullscreen,
                         onTool = ::onTool,
-                        onLongTool = { t -> if (vm.config.tool != t) vm.selectTool(t); openPanel = t },
-                        onCenter = { t, x -> toolCenters[t] = x },
+                        onLongTool = { t -> if (vm.config.tool != t) vm.selectTool(t); openPanel = toolPanel(t) },
+                        onAnchor = { p, x -> anchors[p] = x },
+                        onToText = ::startToText,
+                        onAssist = { openPanel = if (openPanel == Panel.ASSIST) null else Panel.ASSIST },
+                        onExitFullscreen = { fullscreen = false },
                         modifier = Modifier.onGloballyPositioned { toolbarBottom = it.positionInRoot().y + it.size.height },
-                    )
+                    ) else Spacer(Modifier.height(1.dp).onGloballyPositioned { toolbarBottom = it.positionInRoot().y })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 }
             }
 
@@ -208,32 +252,21 @@ fun SketchScreen(
                     },
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = vm.document.isEmpty && vm.version >= 0,
-                    enter = fadeIn(), exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.Center),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-                        Text(
-                            "Mit dem S Pen schreiben oder zeichnen",
-                            color = Color(0xFF7D8496), fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            "Am Ende kurz halten: Linien werden gerade, Formen sauber",
-                            color = Color(0xFF9AA1B2), fontSize = 14.sp, textAlign = TextAlign.Center,
-                        )
-                    }
+                vm.selection?.let { sel ->
+                    SelectionBar(sel, vm, view, onToText = ::startToText, onStraighten = ::startCleanup)
                 }
 
-                vm.selection?.let { sel -> SelectionBar(sel, vm, view) }
+                if (vm.config.padActive) {
+                    WritingPad(vm, view, Modifier.align(Alignment.BottomCenter))
+                }
 
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
             }
         }
 
-        // --- Werkzeug-Menü (wie in Samsung Notes: Werkzeug erneut antippen) ---
+        // --- Werkzeug-Pop-up (unter dem Werkzeug, wie in Samsung Notes) ---
         openPanel?.let { panel ->
-            // Tippen außerhalb schließt das Menü; die Werkzeugleiste bleibt bedienbar (direkt zum nächsten Werkzeug)
+            // Tippen außerhalb schließt das Pop-up; die Leisten bleiben bedienbar
             Box(
                 Modifier
                     .offset { IntOffset(0, toolbarBottom.roundToInt()) }
@@ -241,16 +274,18 @@ fun SketchScreen(
                     .pointerInput(panel) { detectTapGestures { openPanel = null } },
             )
             val panelWidth = when (panel) {
-                Tool.PEN, Tool.HIGHLIGHTER -> 360.dp
-                Tool.ERASER -> 340.dp
-                Tool.SELECT -> 320.dp
-                Tool.SHAPES -> 380.dp
+                Panel.PEN -> 372.dp
+                Panel.HIGHLIGHTER -> 360.dp
+                Panel.ERASER, Panel.ASSIST -> 340.dp
+                Panel.SELECT, Panel.PAGE -> 320.dp
+                Panel.SHAPES -> 380.dp
+                Panel.LASER -> 300.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
-            val cx = toolCenters[panel] ?: (rootSize.width / 2f)
+            val cx = anchors[panel] ?: (rootSize.width / 2f)
             val x = (cx - wPx / 2).coerceIn(margin, (rootSize.width - wPx - margin).coerceAtLeast(margin))
-            val y = toolbarBottom + with(density) { 6.dp.toPx() }
+            val y = toolbarBottom + with(density) { 8.dp.toPx() }
             val maxH = with(density) { (rootSize.height - y - margin).coerceAtLeast(200f).toDp() }
             Box(
                 Modifier
@@ -259,26 +294,30 @@ fun SketchScreen(
                     .verticalScroll(rememberScrollState()),
             ) {
                 when (panel) {
-                    Tool.PEN -> PenPanel(vm)
-                    Tool.HIGHLIGHTER -> HighlighterPanel(vm)
-                    Tool.ERASER -> EraserPanel(vm) { openPanel = null; confirmClear = true }
-                    Tool.SELECT -> SelectPanel(
+                    Panel.PEN -> PenPanel(vm)
+                    Panel.HIGHLIGHTER -> HighlighterPanel(vm)
+                    Panel.ERASER -> EraserPanel(vm) { openPanel = null; confirmClear = true }
+                    Panel.SELECT -> SelectPanel(
                         vm,
                         onSelectAll = { openPanel = null; view?.selectAll() },
                         onPaste = { openPanel = null; view?.paste(vm.clipboard) },
                     )
-                    Tool.SHAPES -> ShapesPanel(vm)
+                    Panel.SHAPES -> ShapesPanel(vm)
+                    Panel.ASSIST -> AssistPanel(vm, hasSelection = vm.selection != null, onStraighten = ::startCleanup, onToText = ::startToText)
+                    Panel.LASER -> LaserPanel(vm)
+                    Panel.PAGE -> PagePanel(vm) { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) }
                 }
             }
         }
     }
 
+    // --- Dialoge ---
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Alles löschen?") },
-            text = { Text("Alle Striche und Formen werden entfernt. Mit „Rückgängig“ holst du sie zurück.") },
-            confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Löschen") } },
+            text = { Text("Alle Striche, Formen und Texte dieser Seite werden entfernt. Mit „Rückgängig“ holst du sie zurück.") },
+            confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Abbrechen") } },
         )
     }
@@ -291,6 +330,15 @@ fun SketchScreen(
             text = { Text("$n ${if (n == 1) "Element liegt" else "Elemente liegen"} außerhalb der neuen Seite und ${if (n == 1) "wird" else "werden"} entfernt. Mit „Rückgängig“ holst du sie zurück.") },
             confirmButton = { TextButton(onClick = { vm.setFormat(f); pendingFormat = null }) { Text("Wechseln") } },
             dismissButton = { TextButton(onClick = { pendingFormat = null }) { Text("Abbrechen") } },
+        )
+    }
+
+    cleanup?.let { ink -> CleanupDialog(ink, onApply = { view?.replaceItems(it) }, onDismiss = { cleanup = null }) }
+    recognize?.let { ink ->
+        RecognizeDialog(
+            ink,
+            onInsert = { text -> view?.replaceWithText(ink, text, ink.first().color) },
+            onDismiss = { recognize = null },
         )
     }
 
@@ -318,8 +366,25 @@ fun SketchScreen(
     }
 }
 
+/** Vollbild: Statusleiste und Navigationsleiste ausblenden. */
+@Composable
+private fun FullscreenEffect(fullscreen: Boolean) {
+    val view = LocalView.current
+    val activity = LocalContext.current as? Activity ?: return
+    DisposableEffect(fullscreen) {
+        val c = WindowCompat.getInsetsController(activity.window, view)
+        if (fullscreen) {
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
-// Titelzeile
+// Titelzeile (wie Samsung Notes: Titel links, Symbole rechts)
 // ---------------------------------------------------------------------------------------------
 
 @Composable
@@ -327,174 +392,226 @@ private fun TopBar(
     vm: SketchViewModel,
     busy: Boolean,
     actions: SketchActions,
+    onPage: () -> Unit,
+    onPageAnchor: (Float) -> Unit,
     onPaste: () -> Unit,
     onClear: () -> Unit,
-    onFormat: (PageFormat) -> Unit,
+    onFullscreen: () -> Unit,
     onHelp: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    BoxWithConstraints {
-        val compact = maxWidth < 560.dp
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (compact) Spacer(Modifier.weight(1f)) else Text(
-                "Skizzenblock",
-                fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f), maxLines = 1,
-            )
-            IconButton(onClick = vm::undo, enabled = vm.canUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, "Rückgängig") }
-            IconButton(onClick = vm::redo, enabled = vm.canRedo) { Icon(Icons.AutoMirrored.Rounded.Redo, "Wiederholen") }
-            Spacer(Modifier.width(4.dp))
-            Button(
-                onClick = actions::openInNotes,
-                enabled = !vm.document.isEmpty && !busy,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.height(40.dp).testTag("inNotesOeffnen"),
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (compact) "Notes" else "In Samsung Notes öffnen", fontWeight = FontWeight.SemiBold)
-            }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Mehr") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Als Bild kopieren") },
-                        leadingIcon = { Icon(Icons.Rounded.Image, null) },
-                        enabled = !vm.document.isEmpty,
-                        onClick = { menu = false; actions.copyImage() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Teilen") },
-                        leadingIcon = { Icon(Icons.Rounded.Share, null) },
-                        enabled = !vm.document.isEmpty,
-                        onClick = { menu = false; actions.share() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Einfügen") },
-                        leadingIcon = { Icon(Icons.Rounded.ContentPaste, null) },
-                        enabled = vm.clipboard.isNotEmpty(),
-                        onClick = { menu = false; onPaste() },
-                    )
-                    HorizontalDivider()
-                    MenuHeader("Hintergrund (nur in dieser App)")
-                    listOf(
-                        PageBackground.PLAIN to "Leer",
-                        PageBackground.GRID to "Kariert",
-                        PageBackground.LINES to "Liniert",
-                        PageBackground.DOTS to "Punkte",
-                    ).forEach { (b, label) -> CheckItem(label, vm.background == b) { vm.selectBackground(b); menu = false } }
-                    HorizontalDivider()
-                    MenuHeader("Seite")
-                    CheckItem("Hochformat", vm.format == PageFormat.PORTRAIT) { menu = false; onFormat(PageFormat.PORTRAIT) }
-                    CheckItem("Querformat", vm.format == PageFormat.LANDSCAPE) { menu = false; onFormat(PageFormat.LANDSCAPE) }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Mit Finger zeichnen") },
-                        trailingIcon = { Switch(checked = !vm.config.stylusOnly, onCheckedChange = null) },
-                        onClick = { vm.changeStylusOnly(!vm.config.stylusOnly) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Alles löschen") },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) },
-                        enabled = !vm.document.isEmpty,
-                        onClick = { menu = false; onClear() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("So funktioniert's") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.HelpOutline, null) },
-                        onClick = { menu = false; onHelp() },
-                    )
-                }
+    val ic = MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().height(60.dp).padding(start = 24.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Skizzenblock",
+            fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f), maxLines = 1,
+        )
+        BarIcon("Lesemodus", active = vm.config.readMode, onClick = vm::toggleReadMode) { bookGlyph(ic) }
+        BarIcon("Seite", modifier = Modifier.onGloballyPositioned { onPageAnchor(it.positionInRoot().x + it.size.width / 2f) }, onClick = onPage) { pageGlyph(ic) }
+        Box(Modifier.testTag("inNotesOeffnen")) {
+            if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            } else BarIcon("In Samsung Notes öffnen", enabled = !vm.empty, onClick = actions::openInNotes) { notesExportGlyph(ic) }
+        }
+        BarIcon("Vollbild", onClick = onFullscreen) { fullscreenGlyph(ic, exit = false) }
+        Box {
+            BarIcon("Mehr", onClick = { menu = true }) { moreGlyph(ic) }
+            OneUiMenu(expanded = menu, onDismiss = { menu = false }) {
+                MenuEntry("In Samsung Notes öffnen", enabled = !vm.empty) { menu = false; actions.openInNotes() }
+                MenuEntry("Als Bild kopieren", enabled = !vm.empty) { menu = false; actions.copyImage() }
+                MenuEntry("Teilen", enabled = !vm.empty) { menu = false; actions.share() }
+                MenuEntry("Einfügen", enabled = vm.clipboard.isNotEmpty()) { menu = false; onPaste() }
+                MenuDivider()
+                MenuSwitch("Mit Finger zeichnen", !vm.config.stylusOnly) { vm.changeStylusOnly(!vm.config.stylusOnly) }
+                MenuSwitch("Formen als Samsung-Formen (Test)", vm.markShapes) { vm.changeMarkShapes(!vm.markShapes) }
+                MenuDivider()
+                MenuEntry("Alles löschen", enabled = !vm.empty, danger = true) { menu = false; onClear() }
+                MenuEntry("So funktioniert's") { menu = false; onHelp() }
             }
         }
     }
 }
 
 @Composable
-private fun MenuHeader(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
-    )
+private fun BarIcon(
+    label: String,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    glyph: DrawScope.() -> Unit,
+) {
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.then(if (enabled) Modifier else Modifier.background(Color.Transparent))) {
+            Glyph(26.dp) { if (enabled) glyph() else glyph() }
+        }
+        if (!enabled) Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)))
+    }
+}
+
+/** Aufklappmenü im One-UI-Stil: weiße Karte mit runden Ecken, große Einträge ohne Symbole. */
+@Composable
+private fun OneUiMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        offset = DpOffset((-8).dp, 4.dp),
+        shape = RoundedCornerShape(24.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        shadowElevation = 14.dp,
+        tonalElevation = 0.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.width(330.dp).padding(vertical = 6.dp),
+    ) { content() }
 }
 
 @Composable
-private fun CheckItem(label: String, checked: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(label) },
-        leadingIcon = {
-            if (checked) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary) else Spacer(Modifier.size(24.dp))
-        },
-        onClick = onClick,
-    )
+private fun MenuEntry(text: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(
+            text, fontSize = 16.sp,
+            color = when {
+                !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                danger -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+        )
+    }
+}
+
+@Composable
+private fun MenuSwitch(text: String, checked: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clickable(onClick = onToggle)
+            .padding(start = 24.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = { onToggle() })
+    }
+}
+
+@Composable
+private fun MenuDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Werkzeugleiste
+// Werkzeugleiste (wie Samsung Notes: Werkzeuge · 5 Farben · 3 Stärken · Rückgängig/Wiederholen · Zusatzwerkzeuge)
 // ---------------------------------------------------------------------------------------------
 
 @Composable
 private fun ToolRow(
     vm: SketchViewModel,
-    openPanel: Tool?,
+    openPanel: Panel?,
+    fullscreen: Boolean,
     onTool: (Tool) -> Unit,
     onLongTool: (Tool) -> Unit,
-    onCenter: (Tool, Float) -> Unit,
+    onAnchor: (Panel, Float) -> Unit,
+    onToText: () -> Unit,
+    onAssist: () -> Unit,
+    onExitFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = vm.config
-    val body = MaterialTheme.colorScheme.onSurfaceVariant
+    val ic = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+    fun anchorMod(p: Panel) = Modifier.onGloballyPositioned { onAnchor(p, it.positionInRoot().x + it.size.width / 2f) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val recentsShown = if (maxWidth < 520.dp) 3 else 5
+        val compact = maxWidth < 900.dp
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(62.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.width(8.dp))
-            val tools = listOf(
-                Tool.PEN to "Stift (${c.penType.label})",
-                Tool.HIGHLIGHTER to "Textmarker",
-                Tool.ERASER to "Radierer",
-                Tool.SELECT to "Auswahl",
-                Tool.SHAPES to "Formen",
-            )
-            tools.forEach { (t, label) ->
-                val ink = when (t) {
-                    Tool.PEN -> Color(c.penColor)
-                    Tool.HIGHLIGHTER -> Color(ItemRender.composite(c.highlighterColor, 0.8f))
-                    Tool.SHAPES -> Color(if (c.shapeFill != 0) c.shapeFill else c.shapeColor)
-                    else -> body
-                }
-                ToolButton(
-                    tool = t, label = label, selected = c.tool == t, panelOpen = openPanel == t,
-                    onClick = { onTool(t) }, onLongClick = { onLongTool(t) },
-                    modifier = Modifier.onGloballyPositioned { onCenter(t, it.positionInRoot().x + it.size.width / 2f) },
-                ) { ToolGlyph(t, ink, body, penType = c.penType) }
+            Spacer(Modifier.width(12.dp))
+            ToolButton(Tool.PEN, "Stift (${c.penType.label})", c.tool == Tool.PEN, openPanel == Panel.PEN, { onTool(Tool.PEN) }, { onLongTool(Tool.PEN) }, anchorMod(Panel.PEN)) {
+                penGlyph(Color(c.penColor), ic)
             }
-            VerticalDivider(Modifier.height(28.dp).padding(horizontal = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            // Zuletzt verwendete Farben des aktiven Werkzeugs
+            ToolButton(Tool.HIGHLIGHTER, "Textmarker", c.tool == Tool.HIGHLIGHTER, openPanel == Panel.HIGHLIGHTER, { onTool(Tool.HIGHLIGHTER) }, { onLongTool(Tool.HIGHLIGHTER) }, anchorMod(Panel.HIGHLIGHTER)) {
+                highlighterGlyph(Color(c.highlighterColor), ic)
+            }
+            ToolButton(Tool.ERASER, "Radierer", c.tool == Tool.ERASER, openPanel == Panel.ERASER, { onTool(Tool.ERASER) }, { onLongTool(Tool.ERASER) }, anchorMod(Panel.ERASER)) {
+                eraserGlyph(ic)
+            }
+            ToolButton(Tool.SELECT, "Auswahl", c.tool == Tool.SELECT, openPanel == Panel.SELECT, { onTool(Tool.SELECT) }, { onLongTool(Tool.SELECT) }, anchorMod(Panel.SELECT)) {
+                selectGlyph(ic)
+            }
+            ToolButton(Tool.SHAPES, "Formen", c.tool == Tool.SHAPES, openPanel == Panel.SHAPES, { onTool(Tool.SHAPES) }, { onLongTool(Tool.SHAPES) }, anchorMod(Panel.SHAPES)) {
+                shapesGlyph(Color(if (c.shapeFill != 0) c.shapeFill else c.shapeColor), ic)
+            }
+            ToolDivider()
+            // Fünf Farben des aktiven Werkzeugs (zuletzt benutzt)
             val (recents, current) = when (c.tool) {
                 Tool.HIGHLIGHTER -> vm.highlighterRecents to c.highlighterColor
                 Tool.SHAPES -> vm.shapeRecents to c.shapeColor
+                Tool.LASER -> SketchViewModel.LASER_COLORS to c.laserColor
                 else -> vm.penRecents to c.penColor
             }
-            val colorTool = c.tool == Tool.PEN || c.tool == Tool.HIGHLIGHTER || c.tool == Tool.SHAPES
-            recents.take(recentsShown).forEach { col ->
-                Swatch(Color(col), selected = col == current && colorTool, size = 26.dp) { vm.quickColor(col) }
+            val colorTool = c.tool != Tool.ERASER && c.tool != Tool.SELECT
+            recents.take(if (compact) 3 else 5).forEach { col ->
+                ColorDot(Color(col), selected = colorTool && (col and 0xFFFFFF) == (current and 0xFFFFFF)) { vm.quickColor(col) }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(14.dp))
+            // Drei Strichstärken
+            val presets = vm.sizePresets()
+            val size = vm.currentSize()
+            presets.forEachIndexed { i, s ->
+                ThicknessLine(i, selected = colorTool && kotlin.math.abs(s - size) < 0.01f) { vm.quickSize(s) }
+            }
+            Spacer(Modifier.width(14.dp))
+            BarIcon("Rückgängig", enabled = vm.canUndo, onClick = vm::undo) { undoGlyph(if (vm.canUndo) ic else muted) }
+            BarIcon("Wiederholen", enabled = vm.canRedo, onClick = vm::redo) { redoGlyph(if (vm.canRedo) ic else muted) }
+            Spacer(Modifier.width(14.dp))
+            // Zusatzwerkzeuge (Samsung-Notes-Stil)
+            BarIcon("In Text umwandeln", onClick = onToText) { toTextGlyph(ic) }
+            BarIcon("Schrift-Assistent", active = openPanel == Panel.ASSIST, modifier = anchorMod(Panel.ASSIST), onClick = onAssist) {
+                assistGlyph(Color(0xFFD7F1F3), Color(0xFF1C9AA6))
+            }
+            BarIcon("Schreibfeld", active = c.padActive, onClick = { vm.setPadActive(!c.padActive) }) { padGlyph(ic) }
+            ToolButton(Tool.LASER, "Laserpointer", c.tool == Tool.LASER, openPanel == Panel.LASER, { onTool(Tool.LASER) }, { onLongTool(Tool.LASER) }, anchorMod(Panel.LASER)) {
+                laserGlyph(Color(c.laserColor), ic)
+            }
+            BarIcon(if (c.zoomLocked) "Zoom entsperren" else "Zoom sperren", active = c.zoomLocked, onClick = vm::toggleZoomLock) {
+                zoomLockGlyph(ic, c.zoomLocked)
+            }
+            if (fullscreen) {
+                ToolDivider()
+                BarIcon("Vollbild beenden", onClick = onExitFullscreen) { fullscreenGlyph(ic, exit = true) }
+            }
+            Spacer(Modifier.width(12.dp))
         }
     }
+}
+
+@Composable
+private fun ToolDivider() {
+    Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(30.dp).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -507,36 +624,56 @@ private fun ToolButton(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    glyph: @Composable () -> Unit,
+    glyph: DrawScope.() -> Unit,
 ) {
-    val bg = when {
-        panelOpen -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
-        else -> Color.Transparent
-    }
     Box(
         modifier
             .padding(horizontal = 3.dp)
             .size(50.dp)
             .clip(CircleShape)
-            .background(bg)
+            .background(if (selected || panelOpen) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
             .combinedClickable(role = Role.RadioButton, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = label }
             .testTag("werkzeug_${tool.name}"),
         contentAlignment = Alignment.Center,
+    ) { Glyph(28.dp, glyph) }
+}
+
+@Composable
+private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(horizontal = 3.dp)
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = "Farbe" },
+        contentAlignment = Alignment.Center,
     ) {
-        glyph()
-        if (selected) {
-            // kleiner Punkt: nochmal antippen öffnet die Einstellungen
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-        }
+        if (selected) Box(Modifier.size(34.dp).border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), CircleShape))
+        Box(Modifier.size(26.dp).clip(CircleShape).background(color).border(0.6.dp, Color.Black.copy(alpha = 0.12f), CircleShape))
+    }
+}
+
+@Composable
+private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit) {
+    val thickness = listOf(2.5.dp, 3.5.dp, 4.8.dp)[index]
+    Box(
+        Modifier
+            .padding(horizontal = 2.dp)
+            .size(width = 42.dp, height = 40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = "Strichstärke ${index + 1}" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(width = 26.dp, height = thickness)
+                .clip(RoundedCornerShape(50))
+                .background(if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant),
+        )
     }
 }
 
@@ -545,7 +682,7 @@ private fun ToolButton(
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?) {
+private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onToText: () -> Unit, onStraighten: () -> Unit) {
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf<String?>(null) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
@@ -563,10 +700,10 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
                 .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
                 .onSizeChanged { barSize = it }
                 .testTag("auswahlleiste"),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 8.dp,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 10.dp,
         ) {
             Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -574,23 +711,27 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
                     BarAction(Icons.Rounded.ContentCut, "Ausschneiden") { view?.let { vm.copyToClipboard(it.selectedItems()); it.deleteSelection() } }
                     BarAction(Icons.Rounded.CopyAll, "Duplizieren") { view?.duplicateSelection() }
                     BarAction(Icons.Rounded.Delete, "Löschen") { view?.deleteSelection() }
-                    BarAction(Icons.Rounded.Palette, "Farbe", active = expanded == "farbe") { expanded = if (expanded == "farbe") null else "farbe" }
+                    BarAction(Icons.Rounded.Palette, "Stil", active = expanded == "stil") { expanded = if (expanded == "stil") null else "stil" }
                     if (sel.canFill) BarAction(Icons.Rounded.FormatColorFill, "Füllung", active = expanded == "fuellung") {
                         expanded = if (expanded == "fuellung") null else "fuellung"
                     }
                     if (sel.canArrow) BarAction(Icons.Rounded.East, "Pfeil") { view?.cycleArrowsSelection() }
                     if (sel.canAddPoint) BarAction(Icons.Rounded.AddCircleOutline, "Punkt +") { view?.addPointToSelection() }
+                    if (sel.hasInk) BarAction(Icons.Rounded.TextFields, "In Text", onClick = onToText)
+                    if (sel.hasInk) BarAction(Icons.Rounded.Straighten, "Begradigen", onClick = onStraighten)
                     BarAction(Icons.Rounded.FlipToFront, "Nach vorne") { view?.bringSelectionToFront() }
                     BarAction(Icons.Rounded.FlipToBack, "Nach hinten") { view?.sendSelectionToBack() }
                 }
                 when (expanded) {
-                    "farbe" -> Row(Modifier.padding(4.dp)) {
-                        ColorRow(SketchViewModel.PALETTE.take(8)) { view?.recolorSelection(it) }
+                    "stil" -> Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).width(340.dp)) {
+                        ColorRow(SketchViewModel.PALETTE.take(8) + SketchViewModel.PALETTE.drop(12).take(1)) { view?.recolorSelection(it) }
+                        var w by remember { mutableFloatStateOf(2f) }
+                        PanelSlider("Stärke", w, 0.5f..12f, { w = it; view?.restyleSelection(it) })
                     }
-                    "fuellung" -> Box(Modifier.padding(4.dp)) {
-                        var level by remember { mutableIntStateOf(vm.fillLevel) }
+                    "fuellung" -> Box(Modifier.padding(8.dp).width(360.dp)) {
+                        var alpha by remember { mutableFloatStateOf(vm.fillAlpha) }
                         var base by remember { mutableIntStateOf(-1) }
-                        FillChooser(base, level) { b, l -> base = b; level = l; view?.fillSelection(SketchViewModel.tintedFill(b, l)) }
+                        FillChooser(base, alpha) { b, a -> base = b; alpha = a; view?.fillSelection(SketchViewModel.fillColor(b, a)) }
                     }
                 }
             }
@@ -598,15 +739,14 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BarAction(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f) else Color.Transparent)
-            .combinedClickable(role = Role.Button, onClick = onClick)
+            .background(if (active) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .semantics { contentDescription = label },
     ) {
@@ -616,8 +756,154 @@ private fun BarAction(icon: ImageVector, label: String, active: Boolean = false,
 }
 
 // ---------------------------------------------------------------------------------------------
-// Dialoge
+// Einfaches Schreibfeld
 // ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun WritingPad(vm: SketchViewModel, view: SketchView?, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth().height(280.dp).padding(horizontal = 12.dp).testTag("schreibfeld"),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 16.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        var pad by remember { mutableStateOf<PadView?>(null) }
+        Column {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Schreibfeld", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Groß schreiben – kurz pausieren überträgt es an die blaue Markierung. Seite antippen = Position setzen.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                PadAction(Icons.Rounded.SpaceBar, "Leerzeichen") { pad?.commitNow(); view?.padSpace() }
+                PadAction(Icons.Rounded.KeyboardReturn, "Neue Zeile") { pad?.commitNow(); view?.newPadLine() }
+                PadAction(Icons.Rounded.Close, "Schreibfeld schließen") { pad?.commitNow(); vm.setPadActive(false) }
+            }
+            AndroidView(
+                modifier = Modifier.fillMaxSize().padding(12.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
+                factory = { ctx ->
+                    PadView(ctx).apply {
+                        onCommit = { strokes, pressures, line, baseline -> view?.commitPad(strokes, pressures, line, baseline) }
+                        pad = this
+                    }
+                },
+                update = { p ->
+                    p.penColor = vm.config.penColor
+                    p.penSizeUnits = vm.config.penSize
+                    p.stylusOnly = vm.config.stylusOnly
+                    p.pageLineHeight = view?.padLineHeight ?: 26f
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PadAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dialoge: Begradigen (Vorschau) und Handschrift in Text
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun CleanupDialog(ink: List<InkItem>, onApply: (Map<Long, InkItem>) -> Unit, onDismiss: () -> Unit) {
+    val result = remember(ink) { HandwritingCleanup.straighten(ink) }
+    val after = remember(result) { ink.map { result[it.id] ?: it } }
+    val area = remember(ink, after) {
+        val a = ItemRender.bounds(ink.flatMap { ItemRender.strokes(it) })
+        val b = ItemRender.bounds(after.flatMap { ItemRender.strokes(it) })
+        floatArrayOf(minOf(a[0], b[0]), minOf(a[1], b[1]), maxOf(a[2], b[2]), maxOf(a[3], b[3]))
+    }
+    val before = remember(ink) { NotesExport.renderItems(ink, area, 900)?.asImageBitmap() }
+    val afterImg = remember(after) { NotesExport.renderItems(after, area, 900)?.asImageBitmap() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Handschrift begradigen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Zeilen werden gerade gerückt, Wörter auf eine gemeinsame Grundlinie gesetzt. Deine Handschrift bleibt erhalten.", fontSize = 13.sp)
+                PreviewPair("Vorher", before, "Nachher", afterImg)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onApply(result); onDismiss() }) { Text("Übernehmen") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}
+
+@Composable
+private fun PreviewPair(l1: String, a: androidx.compose.ui.graphics.ImageBitmap?, l2: String, b: androidx.compose.ui.graphics.ImageBitmap?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(l1 to a, l2 to b).forEach { (label, img) ->
+            Column(Modifier.weight(1f)) {
+                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).background(Color.White)) {
+                    if (img != null) Image(img, null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecognizeDialog(ink: List<InkItem>, onInsert: (String) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var status by remember { mutableStateOf("Erkennungsmodell wird vorbereitet …") }
+    var text by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val image = remember(ink) { NotesExport.renderItems(ink, maxSide = 1000)?.asImageBitmap() }
+    LaunchedEffect(ink) {
+        try {
+            if (!InkRecognition.isModelReady()) status = "Deutsches Erkennungsmodell wird einmalig geladen (ca. 20 MB) …"
+            InkRecognition.ensureModel()
+            status = "Handschrift wird erkannt …"
+            text = InkRecognition.recognize(ink)
+            if (text.isNullOrBlank()) { failed = true; status = "Keine Schrift erkannt." }
+        } catch (t: Throwable) {
+            failed = true
+            status = "Erkennung nicht möglich: ${t.message ?: t.javaClass.simpleName}. Für das erste Laden des Modells ist Internet nötig."
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Handschrift in Text") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text("Handschrift", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).background(Color.White)) {
+                    if (image != null) Image(image, null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
+                }
+                Text("Erkannter Text", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val t = text
+                if (t == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!failed) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(status, fontSize = 14.sp)
+                    }
+                } else {
+                    OutlinedTextField(value = t, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth().testTag("erkannterText"), minLines = 2)
+                    Text("Kopieren und in Samsung Notes einfügen ergibt dort echten Text.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(enabled = !text.isNullOrBlank(), onClick = {
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm.setPrimaryClip(ClipData.newPlainText("Text", text))
+                    onDismiss()
+                }) { Text("Kopieren") }
+                TextButton(enabled = !text.isNullOrBlank(), onClick = { onInsert(text!!); onDismiss() }) { Text("Als Text einfügen") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
+}
 
 @Composable
 private fun Steps(vararg steps: String) {
@@ -625,11 +911,9 @@ private fun Steps(vararg steps: String) {
         steps.forEachIndexed { i, s ->
             Row(verticalAlignment = Alignment.Top) {
                 Box(
-                    Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                    Modifier.size(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
-                ) {
-                    Text("${i + 1}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
+                ) { Text("${i + 1}", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                 Spacer(Modifier.width(12.dp))
                 Text(s, modifier = Modifier.fillMaxWidth())
             }
@@ -645,8 +929,8 @@ private fun NotesHintDialog(onDismiss: () -> Unit, onDontShowAgain: () -> Unit) 
         text = {
             Steps(
                 "Deine Skizze öffnet sich als neue Notiz. Alles darin sind normale Stiftstriche – du kannst sie direkt weiterbearbeiten.",
-                "Zum Übernehmen in eine andere Notiz: Auswahl-Werkzeug (Lasso) antippen, alles einkreisen und „Kopieren“ wählen.",
-                "In deiner Ziel-Notiz lange tippen und „Einfügen“ wählen. Die Striche lassen sich dort verschieben, umfärben und radieren.",
+                "Zum Übernehmen in eine andere Notiz: Auswahl (Lasso) antippen, alles einkreisen und „Kopieren“ wählen.",
+                "In deiner Ziel-Notiz lange tippen und „Einfügen“ wählen.",
             )
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Verstanden") } },
@@ -663,14 +947,15 @@ private fun HelpDialog(downloadsPath: String, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Steps(
                     "Werkzeug antippen zum Auswählen, nochmal antippen (oder lange drücken) für die Einstellungen – wie in Samsung Notes.",
-                    "Zeichnen und am Ende kurz halten: Linien werden gerade, Kreise, Rechtecke und Dreiecke sauber, Kurven glatt. Danach die blauen Punkte ziehen, um Form oder Kurve zu ändern.",
-                    "Formen: Linie, Pfeil, Kurve, Rechteck, Ellipse, Dreieck, Raute, Koordinatensystem – mit Füllung.",
-                    "Auswahl: einkreisen oder antippen, dann verschieben, an den Ecken skalieren, oben drehen. Die Leiste darüber kopiert, löscht und färbt um. Doppeltippen auf einen Punkt entfernt ihn.",
-                    "„In Samsung Notes öffnen“ erzeugt eine echte Notiz mit Stiftstrichen (keine Bilder). Dort mit dem Lasso kopieren und in jede Notiz einfügen.",
+                    "Zeichnen und am Ende kurz halten: Linien werden gerade, Kreise, Rechtecke, Dreiecke und Pfeile sauber, Kurven glatt. Ein „V“ an ein Linienende gezeichnet wird zur Pfeilspitze.",
+                    "Blaue Punkte an Formen ziehen ändert die Form oder Kurve. Doppeltippen auf einen Punkt entfernt ihn.",
+                    "Auswahl: einkreisen oder antippen, dann verschieben, an den Ecken skalieren, an den Kanten Breite/Höhe ändern, oben drehen.",
+                    "„A“-Symbol: Handschrift begradigen, Schreibhilfe. Stift mit A: Handschrift in Text.",
+                    "Schreibfeld: groß schreiben, es wird verkleinert an die Seite übertragen. Laserpointer: zeigen, ohne zu zeichnen. Lupe mit Schloss: Zoom sperren.",
+                    "Blatt-Symbol oben: Skizze als echte Samsung-Notes-Notiz öffnen (Stiftstriche, keine Bilder).",
                 )
                 Text(
-                    "Jede übertragene Skizze liegt zusätzlich unter $downloadsPath. Formen kommen in Samsung Notes als Striche an " +
-                        "(Füllungen als dichte Strichfläche) – bearbeitbare Kontrollpunkte gibt es nur hier in der App.",
+                    "Jede übertragene Skizze liegt zusätzlich unter $downloadsPath. Textmarker und Füllungen bleiben durchsichtig.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -13,20 +13,35 @@ import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Darstellungsart eines Strichs – bestimmt auch den Samsung-Notes-Stift beim Export. */
-enum class RKind { PEN, PENCIL, HIGHLIGHT }
+/**
+ * Darstellungsart eines Strichs – bestimmt auch den Samsung-Notes-Stift beim Export:
+ * PEN = Stift (InkPen2), PENCIL = Bleistift (Pencil2), MARKER = durchsichtiger Textmarker (Marker3).
+ */
+enum class RKind { PEN, PENCIL, MARKER }
 
 /**
  * Ein darzustellender Strich (Polylinie in Seiteneinheiten, konstante Breite).
  * Dieselben Striche werden in der App gezeichnet und an Samsung Notes übergeben – so sieht es dort gleich aus.
+ * [exportOnly]: nur für Samsung Notes (z. B. Füllbahnen – in der App wird die Fläche direkt gefüllt).
+ * [shape]: Umriss einer Form (kann in Samsung Notes als Form markiert werden).
  */
-class RStroke(val pts: FloatArray, val width: Float, val color: Int, val kind: RKind)
+class RStroke(
+    val pts: FloatArray,
+    val width: Float,
+    val color: Int,
+    val kind: RKind,
+    val exportOnly: Boolean = false,
+    val shape: Boolean = false,
+)
 
-/** Geometrie aller Elemente: Striche, Formen, Pfeile, Füllungen, Kontrollpunkte, Treffertests. */
+/** Gefüllte Fläche (nur Darstellung in der App; für Samsung Notes wird sie als Strichfläche exportiert). */
+class RFill(val poly: FloatArray, val color: Int)
+
+/** Geometrie aller Elemente: Striche, Formen, Pfeile, Füllungen, Text, Kontrollpunkte, Treffertests. */
 object ItemRender {
 
-    /** Deckkraft des Textmarkers (wird über Weiß verrechnet und unter die Schrift gelegt). */
-    const val HIGHLIGHT_ALPHA = 0.45f
+    /** Standard-Deckkraft des Textmarkers – die Schrift darunter bleibt lesbar. */
+    const val HIGHLIGHT_ALPHA = 0.4f
     /** Bleistift: Samsung Notes zeichnet ihn mit Körnung und höchstens ca. 73 % Deckung. */
     const val PENCIL_VIEW_ALPHA = 0.75f
     /** Abstand der Achsen-Teilstriche (≈ ein Kästchen). */
@@ -35,7 +50,14 @@ object ItemRender {
     fun strokes(item: Item): List<RStroke> = when (item) {
         is InkItem -> inkStrokes(item)
         is ShapeItem -> shapeStrokes(item)
+        is TextItem -> textStrokes(item)
     }
+
+    fun fills(item: Item): List<RFill> =
+        if (item is ShapeItem && item.hasFill) fillPolygon(item)?.let { listOf(RFill(it, item.fillColor)) } ?: emptyList()
+        else emptyList()
+
+    fun withAlpha(color: Int, alpha: Float): Int = ((alpha.coerceIn(0f, 1f) * 255).toInt() shl 24) or (color and 0xFFFFFF)
 
     // -----------------------------------------------------------------------------------------
     // Handschrift
@@ -43,25 +65,34 @@ object ItemRender {
 
     fun fuellerWidth(size: Float, pressure: Float) = size * (0.3f + 0.9f * pressure.coerceIn(0f, 1f))
 
+    /** Pinsel: stark druckabhängig, an Anfang und Ende spitz zulaufend. */
+    fun pinselWidth(size: Float, pressure: Float, t: Float): Float {
+        val taper = (minOf(t, 1f - t) / 0.12f).coerceIn(0.25f, 1f)
+        return size * (0.15f + 1.45f * pressure.coerceIn(0f, 1f)) * taper
+    }
+
     private fun inkStrokes(s: InkItem): List<RStroke> {
         val pts = if (s.pointCount == 1) floatArrayOf(s.x(0), s.y(0), s.x(0) + 0.0625f, s.y(0)) else s.points
         return when (s.pen) {
             PenType.STIFT -> listOf(RStroke(pts, s.size, s.color, RKind.PEN))
             PenType.BLEISTIFT -> listOf(RStroke(pts, s.size, s.color, RKind.PENCIL))
-            PenType.TEXTMARKER -> listOf(RStroke(pts, s.size, composite(s.color, HIGHLIGHT_ALPHA), RKind.HIGHLIGHT))
-            PenType.FUELLER -> fuellerPieces(s, pts)
+            PenType.TEXTMARKER -> listOf(
+                RStroke(pts, s.size, if ((s.color ushr 24) == 0xFF) withAlpha(s.color, HIGHLIGHT_ALPHA) else s.color, RKind.MARKER),
+            )
+            PenType.FUELLER -> widthPieces(s, pts) { p, _ -> fuellerWidth(s.size, p) }
+            PenType.PINSEL -> widthPieces(s, pts) { p, t -> pinselWidth(s.size, p, t) }
         }
     }
 
     /**
-     * Füller: Samsungs Stift kennt keine Druckbreite. Der Strich wird daher in Stücke mit je eigener Breite
+     * Druckbreite: Samsungs Stift kennt keine Druckbreite. Der Strich wird daher in Stücke mit je eigener Breite
      * geteilt (neues Stück, sobald sich die Breite um mehr als 12 % und 0,3 Einheiten ändert) – wie bei drawconvert.
      */
-    private fun fuellerPieces(s: InkItem, pts: FloatArray): List<RStroke> {
+    private fun widthPieces(s: InkItem, pts: FloatArray, widthAt: (Float, Float) -> Float): List<RStroke> {
         val pr = s.pressures
         val n = pts.size / 2
         if (pr == null || pr.size != s.pointCount || n < 2) return listOf(RStroke(pts, s.size, s.color, RKind.PEN))
-        val w = FloatArray(n) { fuellerWidth(s.size, pr[it]) }
+        val w = FloatArray(n) { widthAt(pr[it], it / (n - 1f)) }
         val out = ArrayList<RStroke>()
         var a = 0
         while (a < n - 1) {
@@ -87,6 +118,15 @@ object ItemRender {
     }
 
     // -----------------------------------------------------------------------------------------
+    // Text (einstrichige Schrift)
+    // -----------------------------------------------------------------------------------------
+
+    private fun textStrokes(t: TextItem): List<RStroke> {
+        val w = max(0.3f, t.weight * t.m.scale)
+        return StrokeFont.layout(t.text, t.size).map { RStroke(t.m.apply(it), w, t.color, RKind.PEN) }
+    }
+
+    // -----------------------------------------------------------------------------------------
     // Formen
     // -----------------------------------------------------------------------------------------
 
@@ -95,22 +135,28 @@ object ItemRender {
         if (s.hasFill) {
             fillPolygon(s)?.let { poly ->
                 val w = hatchWidth(poly)
-                serpentine(poly, w).forEach { out += RStroke(it, w, s.fillColor, RKind.PEN) }
-                // Randstreifen entlang der Innenkante: schließt die Lücken zwischen Bahnen und Umriss
-                val ring = insetPolygon(poly, w / 2f)
-                out += RStroke(ring + floatArrayOf(ring[0], ring[1]), w, s.fillColor, RKind.PEN)
+                val opaque = (s.fillColor ushr 24) == 0xFF
+                if (opaque) {
+                    serpentine(poly, w).forEach { out += RStroke(it, w, s.fillColor, RKind.PEN, exportOnly = true) }
+                    // Randstreifen entlang der Innenkante: schließt die Lücken zwischen Bahnen und Umriss
+                    val ring = insetPolygon(poly, w / 2f)
+                    out += RStroke(ring + floatArrayOf(ring[0], ring[1]), w, s.fillColor, RKind.PEN, exportOnly = true)
+                } else {
+                    // Durchsichtig: eine Textmarker-Schlangenlinie – Linien und Schrift darunter bleiben sichtbar
+                    serpentine(poly, w, step = 0.85f * w).forEach { out += RStroke(it, w, s.fillColor, RKind.MARKER, exportOnly = true) }
+                }
             }
         }
-        outline(s).forEach { out += RStroke(it, s.strokeWidth, s.strokeColor, RKind.PEN) }
+        outline(s).forEach { out += RStroke(it, s.strokeWidth, s.strokeColor, RKind.PEN, shape = true) }
         return out
     }
 
-    /** Umriss der Form als Polylinien (inkl. Pfeilspitzen und Achsen-Teilstrichen). */
+    /** Umriss der Form als Polylinien – Pfeilspitzen und Achsen-Teilstriche gehören jeweils zum selben Strich. */
     fun outline(s: ShapeItem): List<FloatArray> {
         val p = s.pts
         return when (s.kind) {
-            ShapeKind.LINE -> withArrows(s, floatArrayOf(p[0], p[1], p[2], p[3]))
-            ShapeKind.CURVE -> withArrows(s, catmullRom(p))
+            ShapeKind.LINE -> listOf(withArrows(s, floatArrayOf(p[0], p[1], p[2], p[3])))
+            ShapeKind.CURVE -> listOf(withArrows(s, catmullRom(p)))
             ShapeKind.POLYGON -> listOf(closed(p))
             ShapeKind.ELLIPSE -> listOf(ellipse(p))
             ShapeKind.AXES -> axes(s)
@@ -126,14 +172,21 @@ object ItemRender {
 
     private fun closed(p: FloatArray) = p + floatArrayOf(p[0], p[1])
 
-    private fun withArrows(s: ShapeItem, line: FloatArray): List<FloatArray> {
-        val out = arrayListOf(line)
+    /**
+     * Linie mit Pfeilspitzen als EIN Strich (Flügel → Spitze → Flügel → Spitze → Linie …): in Samsung Notes ist ein
+     * Pfeil damit ein einziges Objekt.
+     */
+    private fun withArrows(s: ShapeItem, line: FloatArray): FloatArray {
         val len = arrowLength(s.strokeWidth)
-        if (s.arrowEnd) directionBack(line, fromEnd = true, len)?.let { (dx, dy) ->
-            out += arrowHead(line[line.size - 2], line[line.size - 1], dx, dy, len)
-        }
+        var out = line
         if (s.arrowStart) directionBack(line, fromEnd = false, len)?.let { (dx, dy) ->
-            out += arrowHead(line[0], line[1], dx, dy, len)
+            val h = arrowHead(line[0], line[1], dx, dy, len)
+            out = h + floatArrayOf(h[2], h[3]) + out
+        }
+        if (s.arrowEnd) directionBack(line, fromEnd = true, len)?.let { (dx, dy) ->
+            val tx = line[line.size - 2]; val ty = line[line.size - 1]
+            val h = arrowHead(tx, ty, dx, dy, len)
+            out = out + floatArrayOf(h[0], h[1], tx, ty, h[4], h[5])
         }
         return out
     }
@@ -226,9 +279,13 @@ object ItemRender {
         val out = ArrayList<FloatArray>()
         for (k in 0..1) {
             val sx = p[4 * k]; val sy = p[4 * k + 1]; val ex = p[4 * k + 2]; val ey = p[4 * k + 3]
-            out += axisWithTicks(sx, sy, ex, ey, ox, oy, len)
+            var axis = axisWithTicks(sx, sy, ex, ey, ox, oy, len)
             val d = hypot(ex - sx, ey - sy)
-            if (d > 1e-3f) out += arrowHead(ex, ey, (ex - sx) / d, (ey - sy) / d, len)
+            if (d > 1e-3f) {
+                val h = arrowHead(ex, ey, (ex - sx) / d, (ey - sy) / d, len)
+                axis = axis + floatArrayOf(h[0], h[1], ex, ey, h[4], h[5]) // Achse + Pfeil = ein Strich
+            }
+            out += axis
         }
         return out
     }
@@ -280,9 +337,8 @@ object ItemRender {
      * Füllt das Polygon mit waagerechten Bahnen der Breite [w] (Abstand 0,72·w), die – wo möglich – zu einer
      * einzigen Schlangenlinie verbunden werden. Die Bahnen bleiben w/2 innerhalb des Randes.
      */
-    fun serpentine(poly: FloatArray, w: Float): List<FloatArray> {
+    fun serpentine(poly: FloatArray, w: Float, step: Float = 0.72f * w): List<FloatArray> {
         val b = boundsOf(poly)
-        val step = 0.72f * w
         val result = ArrayList<FloatArray>()
         var cur = FloatList(64)
         var reverse = false

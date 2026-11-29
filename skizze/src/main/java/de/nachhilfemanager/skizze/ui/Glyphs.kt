@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -18,75 +19,198 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.nachhilfemanager.skizze.model.PenType
 
+/** Linienstärke der Symbole im 24er-Raster (wie die dünnen Linien-Icons von Samsung Notes). */
+private const val SW = 1.6f
+
 /** Zeichnet in einem 24×24-Raster, skaliert auf die Größe des Canvas. */
 @Composable
-private fun Glyph(size: Dp, block: DrawScope.() -> Unit) {
+fun Glyph(size: Dp = 26.dp, block: DrawScope.() -> Unit) {
     Canvas(Modifier.size(size)) {
         scale(this.size.width / 24f, this.size.height / 24f, pivot = Offset.Zero) { block() }
     }
 }
 
-private fun poly(vararg p: Float) = Path().apply {
+private fun poly(vararg p: Float, close: Boolean = true) = Path().apply {
     moveTo(p[0], p[1])
     var i = 2
     while (i < p.size) { lineTo(p[i], p[i + 1]); i += 2 }
-    close()
+    if (close) close()
 }
 
-/** Werkzeug-Symbol der oberen Leiste; Stift und Textmarker zeigen ihre aktuelle Farbe an der Spitze. */
-@Composable
-fun ToolGlyph(tool: Tool, ink: Color, body: Color, size: Dp = 26.dp, penType: PenType = PenType.STIFT) {
-    Glyph(size) {
-        when (tool) {
-            Tool.PEN -> {
-                if (penType == PenType.BLEISTIFT) {
-                    drawPath(poly(16.5f, 3.8f, 20.2f, 7.5f, 8.7f, 19f, 5f, 15.3f), body)
-                    drawPath(poly(5f, 15.3f, 8.7f, 19f, 3.6f, 20.4f), Color(0xFFF2D3A2))
-                    drawPath(poly(4.3f, 18.1f, 5.9f, 19.7f, 3.6f, 20.4f), ink)
-                } else if (penType == PenType.FUELLER) {
-                    drawPath(poly(16.8f, 3.5f, 20.5f, 7.2f, 10.5f, 17.2f, 6.8f, 13.5f), body)
-                    drawPath(poly(6.8f, 13.5f, 10.5f, 17.2f, 8.4f, 19.6f, 3.4f, 20.6f, 4.4f, 15.6f), ink)
-                    drawLine(Color.White, Offset(4.2f, 19.8f), Offset(6.9f, 17.1f), strokeWidth = 0.8f)
-                } else {
-                    drawPath(poly(16.5f, 3.8f, 20.2f, 7.5f, 8.7f, 19f, 5f, 15.3f), body)
-                    drawPath(poly(5f, 15.3f, 8.7f, 19f, 3.4f, 20.6f), ink)
-                }
-            }
-            Tool.HIGHLIGHTER -> {
-                drawPath(poly(14.5f, 2.8f, 21.2f, 9.5f, 12.6f, 18.1f, 5.9f, 11.4f), body)
-                drawPath(poly(5.9f, 11.4f, 12.6f, 18.1f, 10f, 20.7f, 3.3f, 14f), ink)
-                drawLine(ink.copy(alpha = 0.55f), Offset(2.5f, 22.2f), Offset(12.5f, 22.2f), strokeWidth = 2f, cap = StrokeCap.Round)
-            }
-            Tool.ERASER -> {
-                val st = Stroke(width = 1.9f, join = StrokeJoin.Round, cap = StrokeCap.Round)
-                drawPath(poly(14.2f, 3.8f, 20.2f, 9.8f, 11f, 19f, 7.4f, 19f, 4f, 15.6f, 4f, 14f), body, style = st)
-                drawPath(poly(8.6f, 9.4f, 14.6f, 15.4f, 11f, 19f, 7.4f, 19f, 4f, 15.6f, 4f, 14f), body)
-                drawLine(body, Offset(12.5f, 20f), Offset(20f, 20f), strokeWidth = 1.9f, cap = StrokeCap.Round)
-            }
-            Tool.SELECT -> {
-                drawOval(
-                    body, Offset(3.5f, 3.2f), Size(17f, 11.5f),
-                    style = Stroke(width = 1.9f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.2f, 2.2f))),
-                )
-                val tail = Path().apply {
-                    moveTo(8.5f, 14f); cubicTo(7.5f, 16.5f, 10.5f, 17.5f, 8.8f, 19.2f); cubicTo(7.6f, 20.4f, 6f, 20f, 6.2f, 21.6f)
-                }
-                drawPath(tail, body, style = Stroke(width = 1.9f, cap = StrokeCap.Round))
-            }
-            Tool.SHAPES -> {
-                drawRect(ink.copy(alpha = 0.22f), Offset(3f, 10f), Size(10.5f, 10.5f))
-                drawRect(body, Offset(3f, 10f), Size(10.5f, 10.5f), style = Stroke(width = 1.9f))
-                drawCircle(body, 6f, Offset(15f, 9f), style = Stroke(width = 1.9f))
-            }
-        }
+private fun DrawScope.line(c: Color, vararg p: Float, w: Float = SW) =
+    drawPath(poly(*p, close = false), c, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+private fun DrawScope.outline(path: Path, c: Color, w: Float = SW) =
+    drawPath(path, c, style = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+// ---------------------------------------------------------------------------------------------
+// Werkzeuge
+// ---------------------------------------------------------------------------------------------
+
+/** Füllfederhalter (Stift-Werkzeug); die Kappe zeigt die aktuelle Farbe. */
+fun DrawScope.penGlyph(ink: Color, body: Color) {
+    // Kappe (aktuelle Farbe)
+    drawPath(poly(15.2f, 5.6f, 18.4f, 8.8f, 20.6f, 6.6f, 17.4f, 3.4f), ink)
+    // Schaft
+    outline(poly(8.6f, 12.2f, 17.4f, 3.4f, 20.6f, 6.6f, 11.8f, 15.4f), body)
+    // Feder
+    outline(poly(8.6f, 12.2f, 11.8f, 15.4f, 9.6f, 18.6f, 4.2f, 19.8f, 5.4f, 14.4f), body)
+    line(body, 4.4f, 19.6f, 8.3f, 15.7f)
+    drawCircle(body, 0.9f, Offset(8.6f, 15.4f))
+}
+
+/** Textmarker; die Spitze zeigt die aktuelle Farbe. */
+fun DrawScope.highlighterGlyph(ink: Color, body: Color) {
+    drawPath(poly(13.6f, 4.6f, 19.4f, 10.4f, 16.6f, 13.2f, 10.8f, 7.4f), ink.copy(alpha = 0.6f))
+    outline(poly(10.8f, 7.4f, 14.4f, 3.8f, 20.2f, 9.6f, 16.6f, 13.2f), body)
+    outline(poly(7.8f, 10.4f, 10.8f, 7.4f, 16.6f, 13.2f, 13.6f, 16.2f), body)
+    outline(poly(7.8f, 10.4f, 13.6f, 16.2f, 9.8f, 19.2f, 6f, 19.8f, 4.8f, 18.6f, 4.8f, 15.2f), body)
+}
+
+fun DrawScope.eraserGlyph(body: Color) {
+    val p = Path().apply {
+        moveTo(12.2f, 4.9f)
+        lineTo(19.1f, 11.8f); quadraticTo(20.2f, 12.9f, 19.1f, 14f)
+        lineTo(13.9f, 19.2f); quadraticTo(12.8f, 20.3f, 11.7f, 19.2f)
+        lineTo(4.8f, 12.3f); quadraticTo(3.7f, 11.2f, 4.8f, 10.1f)
+        lineTo(10f, 4.9f); quadraticTo(11.1f, 3.8f, 12.2f, 4.9f); close()
+    }
+    outline(p, body)
+    line(body, 9.4f, 15.9f, 16.1f, 9.2f)
+}
+
+fun DrawScope.selectGlyph(body: Color) {
+    drawRoundRect(
+        body, Offset(4f, 4f), Size(16f, 16f), CornerRadius(3.2f, 3.2f),
+        style = Stroke(SW, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.9f, 2.3f), 1f)),
+    )
+}
+
+/** Eigenes Werkzeug „Formen“: Quadrat und Kreis. */
+fun DrawScope.shapesGlyph(ink: Color, body: Color) {
+    drawRoundRect(ink.copy(alpha = 0.18f), Offset(3.5f, 10.5f), Size(10f, 10f), CornerRadius(1.2f, 1.2f))
+    drawRoundRect(body, Offset(3.5f, 10.5f), Size(10f, 10f), CornerRadius(1.2f, 1.2f), style = Stroke(SW))
+    drawCircle(body, 5.4f, Offset(15.4f, 8.6f), style = Stroke(SW))
+}
+
+/** Eigenes Werkzeug „Laserpointer“: Stift mit leuchtender Spitze. */
+fun DrawScope.laserGlyph(ink: Color, body: Color) {
+    outline(poly(9.2f, 11.6f, 16.6f, 4.2f, 19.8f, 7.4f, 12.4f, 14.8f), body)
+    outline(poly(9.2f, 11.6f, 12.4f, 14.8f, 10.4f, 16.8f, 7.2f, 13.6f), body)
+    drawCircle(ink.copy(alpha = 0.3f), 3.6f, Offset(6.4f, 17.6f))
+    drawCircle(ink, 1.9f, Offset(6.4f, 17.6f))
+}
+
+fun DrawScope.undoGlyph(c: Color) {
+    line(c, 8.6f, 5.4f, 4.4f, 9.6f, 8.6f, 13.8f)
+    val p = Path().apply { moveTo(4.8f, 9.6f); lineTo(14.6f, 9.6f); cubicTo(18f, 9.6f, 20f, 11.8f, 20f, 15f); lineTo(20f, 19.2f) }
+    outline(p, c)
+}
+
+fun DrawScope.redoGlyph(c: Color) {
+    line(c, 15.4f, 5.4f, 19.6f, 9.6f, 15.4f, 13.8f)
+    val p = Path().apply { moveTo(19.2f, 9.6f); lineTo(9.4f, 9.6f); cubicTo(6f, 9.6f, 4f, 11.8f, 4f, 15f); lineTo(4f, 19.2f) }
+    outline(p, c)
+}
+
+/** „Handschrift in Text“: Stift mit A im Kreis. */
+fun DrawScope.toTextGlyph(c: Color) {
+    outline(poly(6.6f, 11.4f, 13.4f, 4.6f, 16f, 7.2f, 9.2f, 14f), c)
+    outline(poly(6.6f, 11.4f, 9.2f, 14f, 4.2f, 16.6f), c)
+    drawCircle(c, 5.2f, Offset(16.6f, 16.6f), style = Stroke(SW))
+    line(c, 14.4f, 19.4f, 16.6f, 13.6f, 18.8f, 19.4f, w = 1.4f)
+    line(c, 15.2f, 17.4f, 18f, 17.4f, w = 1.3f)
+}
+
+/** „Schrift-Assistent“: großes, umrandetes A (wie das türkise A in Samsung Notes). */
+fun DrawScope.assistGlyph(fill: Color, stroke: Color) {
+    val outer = Path().apply {
+        moveTo(9.6f, 3.6f); lineTo(14.4f, 3.6f); lineTo(20.6f, 20.4f); lineTo(16.4f, 20.4f); lineTo(15.2f, 16.8f)
+        lineTo(8.8f, 16.8f); lineTo(7.6f, 20.4f); lineTo(3.4f, 20.4f); close()
+        moveTo(12f, 8.4f); lineTo(10f, 13.4f); lineTo(14f, 13.4f); close()
+    }
+    drawPath(outer, fill)
+    outline(outer, stroke, 1.4f)
+}
+
+/** Eigenes Werkzeug „Schreibfeld“: Feld mit Grundlinie und Schrift. */
+fun DrawScope.padGlyph(c: Color) {
+    drawRoundRect(c, Offset(2.8f, 6f), Size(18.4f, 13f), CornerRadius(2.4f, 2.4f), style = Stroke(SW))
+    line(c, 5.6f, 15.4f, 18.4f, 15.4f, w = 1.1f)
+    val p = Path().apply { moveTo(6.2f, 13.6f); cubicTo(7.4f, 9.4f, 8.8f, 9.4f, 9f, 12.6f); cubicTo(9.4f, 14.4f, 11f, 10f, 12f, 10.6f); cubicTo(13f, 11.2f, 12.6f, 13.8f, 14.6f, 12f) }
+    outline(p, c, 1.3f)
+}
+
+/** Eigenes Werkzeug „Zoom-Sperre“: Lupe mit Schloss (geschlossen/offen). */
+fun DrawScope.zoomLockGlyph(c: Color, locked: Boolean) {
+    drawCircle(c, 5.4f, Offset(9.6f, 9.6f), style = Stroke(SW))
+    line(c, 13.4f, 13.4f, 15.2f, 15.2f)
+    drawRoundRect(if (locked) c else Color.Transparent, Offset(14.2f, 16f), Size(7.2f, 5.6f), CornerRadius(1f, 1f))
+    drawRoundRect(c, Offset(14.2f, 16f), Size(7.2f, 5.6f), CornerRadius(1f, 1f), style = Stroke(1.3f))
+    val shackle = if (locked) Path().apply { moveTo(15.8f, 16f); lineTo(15.8f, 14.6f); cubicTo(15.8f, 12.6f, 19.8f, 12.6f, 19.8f, 14.6f); lineTo(19.8f, 16f) }
+    else Path().apply { moveTo(15.8f, 16f); lineTo(15.8f, 14.6f); cubicTo(15.8f, 12.6f, 19.8f, 12.6f, 19.8f, 14.2f) }
+    outline(shackle, c, 1.3f)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Titelzeile
+// ---------------------------------------------------------------------------------------------
+
+fun DrawScope.bookGlyph(c: Color) {
+    val p = Path().apply {
+        moveTo(12f, 6.4f); cubicTo(9.8f, 5f, 6.4f, 4.8f, 3.6f, 5.4f); lineTo(3.6f, 18.4f); cubicTo(6.4f, 17.8f, 9.8f, 18f, 12f, 19.4f)
+        cubicTo(14.2f, 18f, 17.6f, 17.8f, 20.4f, 18.4f); lineTo(20.4f, 5.4f); cubicTo(17.6f, 4.8f, 14.2f, 5f, 12f, 6.4f); close()
+    }
+    outline(p, c)
+    line(c, 12f, 6.4f, 12f, 19.4f)
+}
+
+/** Seite: Blatt mit Zeilen und Auf/Ab-Pfeilen (Seiteneinstellungen). */
+fun DrawScope.pageGlyph(c: Color) {
+    outline(Path().apply {
+        moveTo(14.6f, 19.6f); lineTo(6.6f, 19.6f); quadraticTo(4.6f, 19.6f, 4.6f, 17.6f); lineTo(4.6f, 6.4f)
+        quadraticTo(4.6f, 4.4f, 6.6f, 4.4f); lineTo(15.4f, 4.4f); quadraticTo(17.4f, 4.4f, 17.4f, 6.4f); lineTo(17.4f, 11f)
+    }, c)
+    line(c, 7.8f, 8.6f, 14.2f, 8.6f)
+    line(c, 7.8f, 12f, 12.6f, 12f)
+    line(c, 7.8f, 15.4f, 11f, 15.4f)
+    line(c, 15.4f, 15.2f, 17.4f, 13.4f, 19.4f, 15.2f)
+    line(c, 15.4f, 18.4f, 17.4f, 20.2f, 19.4f, 18.4f)
+}
+
+/** In Samsung Notes öffnen: Blatt mit Pfeil nach oben rechts. */
+fun DrawScope.notesExportGlyph(c: Color) {
+    outline(Path().apply {
+        moveTo(11.4f, 4.6f); lineTo(6.6f, 4.6f); quadraticTo(4.6f, 4.6f, 4.6f, 6.6f); lineTo(4.6f, 17.4f)
+        quadraticTo(4.6f, 19.4f, 6.6f, 19.4f); lineTo(17.4f, 19.4f); quadraticTo(19.4f, 19.4f, 19.4f, 17.4f); lineTo(19.4f, 12.6f)
+    }, c)
+    line(c, 11.6f, 12.4f, 19.6f, 4.4f)
+    line(c, 14.2f, 4.4f, 19.6f, 4.4f, 19.6f, 9.8f)
+}
+
+fun DrawScope.fullscreenGlyph(c: Color, exit: Boolean) {
+    if (!exit) {
+        line(c, 4.6f, 9.4f, 4.6f, 4.6f, 9.4f, 4.6f); line(c, 14.6f, 4.6f, 19.4f, 4.6f, 19.4f, 9.4f)
+        line(c, 19.4f, 14.6f, 19.4f, 19.4f, 14.6f, 19.4f); line(c, 9.4f, 19.4f, 4.6f, 19.4f, 4.6f, 14.6f)
+    } else {
+        line(c, 4.6f, 9.4f, 9.4f, 9.4f, 9.4f, 4.6f); line(c, 14.6f, 4.6f, 14.6f, 9.4f, 19.4f, 9.4f)
+        line(c, 19.4f, 14.6f, 14.6f, 14.6f, 14.6f, 19.4f); line(c, 9.4f, 19.4f, 9.4f, 14.6f, 4.6f, 14.6f)
     }
 }
+
+fun DrawScope.moreGlyph(c: Color) {
+    drawCircle(c, 1.6f, Offset(12f, 5.6f)); drawCircle(c, 1.6f, Offset(12f, 12f)); drawCircle(c, 1.6f, Offset(12f, 18.4f))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Formen-Menü und Stift-Menü
+// ---------------------------------------------------------------------------------------------
 
 /** Kleine Vorschau-Symbole der Formen im Formen-Menü. */
 @Composable
 fun ShapeGlyph(shape: ShapeTool, color: Color, size: Dp = 30.dp) {
     Glyph(size) {
-        val st = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val st = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         fun arrowHead(tx: Float, ty: Float, dx: Float, dy: Float) {
             val l = 4.5f
             val c = 0.89f; val s = 0.45f
@@ -100,13 +224,13 @@ fun ShapeGlyph(shape: ShapeTool, color: Color, size: Dp = 30.dp) {
             )
         }
         when (shape) {
-            ShapeTool.LINE -> drawLine(color, Offset(4f, 20f), Offset(20f, 4f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+            ShapeTool.LINE -> drawLine(color, Offset(4f, 20f), Offset(20f, 4f), strokeWidth = 1.6f, cap = StrokeCap.Round)
             ShapeTool.ARROW -> {
-                drawLine(color, Offset(4f, 20f), Offset(20f, 4f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+                drawLine(color, Offset(4f, 20f), Offset(20f, 4f), strokeWidth = 1.6f, cap = StrokeCap.Round)
                 arrowHead(20f, 4f, 0.707f, -0.707f)
             }
             ShapeTool.DOUBLE_ARROW -> {
-                drawLine(color, Offset(4f, 20f), Offset(20f, 4f), strokeWidth = 1.8f, cap = StrokeCap.Round)
+                drawLine(color, Offset(4f, 20f), Offset(20f, 4f), strokeWidth = 1.6f, cap = StrokeCap.Round)
                 arrowHead(20f, 4f, 0.707f, -0.707f); arrowHead(4f, 20f, -0.707f, 0.707f)
             }
             ShapeTool.CURVE, ShapeTool.CURVE_ARROW -> {
@@ -121,8 +245,8 @@ fun ShapeGlyph(shape: ShapeTool, color: Color, size: Dp = 30.dp) {
             ShapeTool.TRIANGLE -> drawPath(poly(4f, 19f, 12f, 5f, 20f, 19f), color, style = st)
             ShapeTool.RHOMBUS -> drawPath(poly(12f, 3.5f, 20.5f, 12f, 12f, 20.5f, 3.5f, 12f), color, style = st)
             ShapeTool.AXES -> {
-                drawLine(color, Offset(3f, 15f), Offset(21f, 15f), strokeWidth = 1.6f)
-                drawLine(color, Offset(9f, 21f), Offset(9f, 3f), strokeWidth = 1.6f)
+                drawLine(color, Offset(3f, 15f), Offset(21f, 15f), strokeWidth = 1.5f)
+                drawLine(color, Offset(9f, 21f), Offset(9f, 3f), strokeWidth = 1.5f)
                 arrowHead(21f, 15f, 1f, 0f); arrowHead(9f, 3f, 0f, -1f)
                 drawPath(Path().apply { moveTo(4f, 20f); quadraticTo(11f, 2f, 18f, 18f) }, color.copy(alpha = 0.55f), style = Stroke(1.3f))
             }
@@ -130,33 +254,38 @@ fun ShapeGlyph(shape: ShapeTool, color: Color, size: Dp = 30.dp) {
     }
 }
 
-/** Große Stift-Darstellung (senkrecht) für die Stiftauswahl im Stift-Menü. */
+/** Große Stift-Darstellung (senkrecht) für die Stiftauswahl im Stift-Menü – wie in Samsung Notes. */
 @Composable
 fun PenIllustration(pen: PenType, ink: Color, body: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val w = size.width; val h = size.height
         val cx = w / 2
-        val bw = w * 0.36f
-        val tipH = h * 0.28f
-        // Schaft
-        drawRect(body, Offset(cx - bw / 2, tipH), Size(bw, h - tipH))
+        val bw = w * 0.42f
+        val tipH = h * 0.3f
+        // Schaft mit leichtem Glanz
+        drawRoundRect(body, Offset(cx - bw / 2, tipH), Size(bw, h - tipH + 8f), CornerRadius(bw * 0.18f, bw * 0.18f))
+        drawRect(Color.White.copy(alpha = 0.18f), Offset(cx - bw / 2 + bw * 0.12f, tipH), Size(bw * 0.16f, h - tipH))
         when (pen) {
             PenType.FUELLER -> {
-                val p = Path().apply {
-                    moveTo(cx - bw / 2, tipH); lineTo(cx + bw / 2, tipH); lineTo(cx + bw * 0.18f, tipH * 0.25f)
-                    lineTo(cx, 0f); lineTo(cx - bw * 0.18f, tipH * 0.25f); close()
-                }
-                drawPath(p, ink)
-                drawLine(Color.White.copy(alpha = 0.8f), Offset(cx, tipH * 0.2f), Offset(cx, tipH * 0.75f), strokeWidth = w * 0.03f)
+                drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx + bw * 0.16f, tipH * 0.22f, cx, 0f, cx - bw * 0.16f, tipH * 0.22f), ink)
+                drawLine(Color.White.copy(alpha = 0.85f), Offset(cx, tipH * 0.2f), Offset(cx, tipH * 0.75f), strokeWidth = w * 0.035f)
+                drawCircle(Color.White.copy(alpha = 0.85f), w * 0.04f, Offset(cx, tipH * 0.78f))
             }
             PenType.STIFT -> {
-                drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx + bw * 0.12f, tipH * 0.18f, cx - bw * 0.12f, tipH * 0.18f), body.copy(alpha = 0.8f))
-                drawPath(poly(cx - bw * 0.12f, tipH * 0.18f, cx + bw * 0.12f, tipH * 0.18f, cx, 0f), ink)
-                drawRect(ink, Offset(cx - bw / 2, tipH + h * 0.05f), Size(bw, h * 0.06f))
+                drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx + bw * 0.12f, tipH * 0.2f, cx - bw * 0.12f, tipH * 0.2f), body.copy(alpha = 0.75f))
+                drawPath(poly(cx - bw * 0.12f, tipH * 0.2f, cx + bw * 0.12f, tipH * 0.2f, cx, 0f), ink)
+                drawRect(ink, Offset(cx - bw / 2, tipH + h * 0.06f), Size(bw, h * 0.07f))
             }
             PenType.BLEISTIFT -> {
                 drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx, 0f), Color(0xFFF2D3A2))
-                drawPath(poly(cx - bw * 0.16f, tipH * 0.32f, cx + bw * 0.16f, tipH * 0.32f, cx, 0f), ink)
+                drawPath(poly(cx - bw * 0.17f, tipH * 0.34f, cx + bw * 0.17f, tipH * 0.34f, cx, 0f), ink)
+            }
+            PenType.PINSEL -> {
+                drawRect(Color(0xFFB8BCC6), Offset(cx - bw / 2, tipH - h * 0.02f), Size(bw, h * 0.08f))
+                drawPath(Path().apply {
+                    moveTo(cx - bw / 2, tipH); cubicTo(cx - bw / 2, tipH * 0.55f, cx - bw * 0.1f, tipH * 0.25f, cx, 0f)
+                    cubicTo(cx + bw * 0.1f, tipH * 0.25f, cx + bw / 2, tipH * 0.55f, cx + bw / 2, tipH); close()
+                }, ink)
             }
             PenType.TEXTMARKER -> {
                 drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx + bw / 2, tipH * 0.35f, cx - bw / 2, tipH * 0.6f), ink)

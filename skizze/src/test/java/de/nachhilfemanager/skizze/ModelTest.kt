@@ -10,6 +10,11 @@ import de.nachhilfemanager.skizze.model.ShapeItem
 import de.nachhilfemanager.skizze.model.ShapeKind
 import de.nachhilfemanager.skizze.model.ShapeRecognizer
 import de.nachhilfemanager.skizze.model.SketchDocument
+import de.nachhilfemanager.skizze.model.HandwritingCleanup
+import de.nachhilfemanager.skizze.model.StrokeFont
+import de.nachhilfemanager.skizze.model.TextItem
+import java.io.File
+import kotlin.math.atan2
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -143,12 +148,12 @@ class ModelTest {
     fun arrowsAndAxesAreSingleStrokes() {
         val arrow = ShapeItem(1, ShapeKind.LINE, pts(0f to 0f, 100f to 0f), -16777216, 2f, arrowEnd = true, arrowStart = true)
         val o = ItemRender.outline(arrow)
-        assertEquals(3, o.size) // Linie + zwei Spitzen
-        val tip = o[1]
-        assertEquals(100f, tip[2], 0.01f); assertEquals(0f, tip[3], 0.01f)
+        assertEquals(1, o.size) // Linie und beide Spitzen in EINEM Strich (ein Objekt in Samsung Notes)
+        val tipEnd = o[0]
+        assertEquals(100f, tipEnd[tipEnd.size - 4], 0.01f); assertEquals(0f, tipEnd[tipEnd.size - 3], 0.01f)
         val axes = ShapeItem(2, ShapeKind.AXES, pts(0f to 100f, 200f to 100f, 100f to 200f, 100f to 0f), -16777216, 1.5f)
         val a = ItemRender.outline(axes)
-        assertEquals(4, a.size) // zwei Achsen (mit Teilstrichen) + zwei Pfeilspitzen
+        assertEquals(2, a.size) // zwei Achsen, jeweils mit Teilstrichen und Pfeilspitze
         assertTrue(a[0].size > 8)
     }
 
@@ -181,7 +186,9 @@ class ModelTest {
             val a = pieces[i].pts; val b = pieces[i + 1].pts
             assertEquals(a[a.size - 2], b[0], 0f)
         }
-        assertEquals(RKind.HIGHLIGHT, ItemRender.strokes(InkItem(2, PenType.TEXTMARKER, 0xFFFFE600.toInt(), 14f, xy)).single().kind)
+        val hl = ItemRender.strokes(InkItem(2, PenType.TEXTMARKER, 0xFFFFE600.toInt(), 14f, xy)).single()
+        assertEquals(RKind.MARKER, hl.kind)
+        assertTrue("Textmarker durchsichtig", (hl.color ushr 24) in 40..140)
     }
 
     @Test
@@ -213,5 +220,73 @@ class ModelTest {
         }
         val old = SketchDocument.readFrom(ByteArrayInputStream(v1.toByteArray()))
         assertEquals(PenType.STIFT, (old.items.single() as InkItem).pen)
+    }
+
+    @Test
+    fun translucentFillIsMarkerAndOpaqueFillIsPen() {
+        val poly = pts(0f to 0f, 100f to 0f, 100f to 60f, 0f to 60f)
+        val translucent = ShapeItem(1, ShapeKind.POLYGON, poly, -16777216, 2f, ItemRender.withAlpha(0xFF0D4B9B.toInt(), 0.35f))
+        val ts = ItemRender.strokes(translucent)
+        assertTrue(ts.filter { it.exportOnly }.all { it.kind == RKind.MARKER })
+        assertEquals(1, ItemRender.fills(translucent).size)
+        // In der App: Fläche statt Füllbahnen, Umriss als Form markiert
+        assertTrue(ts.filter { !it.exportOnly }.single().shape)
+        val opaque = ShapeItem(2, ShapeKind.POLYGON, poly, -16777216, 2f, 0xFF0D4B9B.toInt())
+        assertTrue(ItemRender.strokes(opaque).filter { it.exportOnly }.all { it.kind == RKind.PEN })
+    }
+
+    @Test
+    fun arrowDrawnInOneStrokeIsRecognised() {
+        // Schaft von links nach rechts, dann ein Flügel zurück nach links oben
+        val shaft = (0..40).flatMap { listOf(100f + it * 6f, 300f + 0.8f * kotlin.math.sin(it.toFloat())) }
+        val wing = (1..10).flatMap { listOf(340f - it * 2.2f, 300f - it * 1.6f) }
+        val r = ShapeRecognizer.recognize((shaft + wing).toFloatArray())!!
+        assertEquals(ShapeKind.LINE, r.kind)
+        assertTrue(r.arrowEnd)
+        assertEquals(340f, r.pts[2], 3f)
+        // „V“ als nachträgliche Pfeilspitze
+        val v = ShapeRecognizer.vee(pts(80f to 80f, 90f to 90f, 100f to 100f, 90f to 110f, 80f to 120f))!!
+        assertEquals(100f, v.tipX, 1f); assertEquals(100f, v.tipY, 1f)
+    }
+
+    @Test
+    fun cleanupStraightensSlantedLineAndKeepsShapes() {
+        // drei „Wörter“ auf einer um ~8° ansteigenden Linie
+        val items = (0 until 12).map { k ->
+            val x0 = 50f + k * 25f
+            val y0 = 300f - k * 25f * 0.14f
+            InkItem(k.toLong(), PenType.STIFT, -16777216, 2f, FloatArray(20) { i -> if (i % 2 == 0) x0 + (i / 2) * 1.6f else y0 - 14f * kotlin.math.abs(kotlin.math.sin(i / 2 * 0.7f)) })
+        }
+        val out = HandwritingCleanup.straighten(items)
+        assertEquals(items.size, out.size)
+        val bottoms = out.values.sortedBy { ItemRender.boundsOf(it.points)[0] }.map { ItemRender.boundsOf(it.points)[3] }
+        val spreadAfter = bottoms.max() - bottoms.min()
+        val spreadBefore = items.map { ItemRender.boundsOf(it.points)[3] }.let { it.max() - it.min() }
+        assertTrue("vorher $spreadBefore, nachher $spreadAfter", spreadAfter < spreadBefore * 0.35f)
+    }
+
+    @Test
+    fun strokeFontLaysOutGermanTextAsStrokes() {
+        File("src/main/assets/fonts/ems_readability.txt").inputStream().use { StrokeFont.load(it) }
+        val polys = StrokeFont.layout("Größe ändern: 5 €", 20f)
+        assertTrue(polys.size > 15)
+        val (w, h) = StrokeFont.measure("Größe ändern: 5 €", 20f)
+        assertTrue(w in 100f..260f); assertEquals(26f, h, 0.01f)
+        val t = TextItem(1, "Hallo\nWelt", 20f, -16777216, 1.5f, de.nachhilfemanager.skizze.model.Affine.translate(100f, 50f))
+        val strokes = ItemRender.strokes(t)
+        val b = ItemRender.bounds(strokes)
+        assertTrue(b[0] >= 98f && b[1] >= 48f && b[3] < 50f + 2 * 20f * StrokeFont.LINE_SPACING + 4f)
+        // Drehen mit der Auswahl bleibt exakt (Matrix im Textobjekt)
+        val r = t.transformed(de.nachhilfemanager.skizze.model.Affine.rotate(0.5f, 100f, 50f)) as TextItem
+        assertEquals(0.5f, atan2(r.m.b, r.m.a), 1e-4f)
+    }
+
+    @Test
+    fun documentRoundTripWithText() {
+        val doc = SketchDocument(items = mutableListOf(TextItem(5, "ÄÖÜ ß", 18f, 0xFF112233.toInt(), 1.3f, de.nachhilfemanager.skizze.model.Affine.translate(3f, 4f))))
+        val out = ByteArrayOutputStream()
+        doc.writeTo(out)
+        val back = SketchDocument.readFrom(ByteArrayInputStream(out.toByteArray())).items.single() as TextItem
+        assertEquals("ÄÖÜ ß", back.text); assertEquals(4f, back.m.f, 0f); assertEquals(1.3f, back.weight, 0f)
     }
 }

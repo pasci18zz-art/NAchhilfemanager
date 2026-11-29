@@ -6,6 +6,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -17,7 +18,10 @@ import kotlin.math.sqrt
  */
 object ShapeRecognizer {
 
-    class Result(val kind: ShapeKind, val pts: FloatArray)
+    class Result(val kind: ShapeKind, val pts: FloatArray, val arrowEnd: Boolean = false)
+
+    /** Spitze eines „V“ (für Pfeilspitzen, die an eine vorhandene Linie gezeichnet werden). */
+    class Vee(val tipX: Float, val tipY: Float, val size: Float)
 
     fun recognize(xy: FloatArray): Result? {
         val n = xy.size / 2
@@ -31,6 +35,7 @@ object ShapeRecognizer {
         val closed = gap < 0.25f * diag && length > 1.5f * diag
 
         if (!closed) {
+            arrowInOneStroke(xy, diag)?.let { return it }
             val chord = gap
             var maxDev = 0f
             for (i in 0 until n) maxDev = max(maxDev, distToLine(xy[2 * i], xy[2 * i + 1], x0, y0, x1, y1))
@@ -41,6 +46,53 @@ object ShapeRecognizer {
             return Result(ShapeKind.CURVE, curvePoints(xy))
         }
         return closedShape(xy, diag)
+    }
+
+    /**
+     * Pfeil in einem Zug: gerader Schaft bis zur Spitze, dann ein kurzer Flügel zurück (Winkel < 60°).
+     * Ergebnis: Linie mit Pfeilspitze am Ende.
+     */
+    private fun arrowInOneStroke(xy: FloatArray, diag: Float): Result? {
+        val v = rdp(xy, max(2.5f, 0.06f * diag))
+        val k = v.size / 2
+        if (k < 3 || k > 5) return null
+        val tipI = k - 2
+        val tx = v[2 * tipI]; val ty = v[2 * tipI + 1]
+        val sx = v[0]; val sy = v[1]
+        val wx = v[2 * (k - 1)]; val wy = v[2 * (k - 1) + 1]
+        val shaft = hypot(tx - sx, ty - sy)
+        val wing = hypot(wx - tx, wy - ty)
+        if (shaft < 20f || wing > 0.45f * shaft || wing < 0.06f * shaft) return null
+        // Schaft muss gerade sein (alle Punkte bis zur Spitze nahe der Verbindungslinie)
+        var tip = 0; var best = Float.MAX_VALUE
+        val n = xy.size / 2
+        for (i in 0 until n) {
+            val d = hypot(xy[2 * i] - tx, xy[2 * i + 1] - ty)
+            if (d < best) { best = d; tip = i }
+        }
+        for (i in 0..tip) if (distToLine(xy[2 * i], xy[2 * i + 1], sx, sy, tx, ty) > max(3f, 0.07f * shaft)) return null
+        // Flügel zeigt zurück: Winkel zwischen Schaftrichtung (rückwärts) und Flügel < 60°
+        val bx = sx - tx; val by = sy - ty
+        val cosA = (bx * (wx - tx) + by * (wy - ty)) / max(1e-3f, shaft * wing)
+        if (cosA < 0.5f) return null
+        val (ex, ey) = ItemRender.angleSnap(sx, sy, tx, ty)
+        return Result(ShapeKind.LINE, floatArrayOf(sx, sy, ex, ey), arrowEnd = true)
+    }
+
+    /** Erkennt ein kleines „V“ (zwei Schenkel, spitzer Winkel) – z. B. eine nachträglich gezeichnete Pfeilspitze. */
+    fun vee(xy: FloatArray): Vee? {
+        val bb = ItemRender.boundsOf(xy)
+        val diag = hypot(bb[2] - bb[0], bb[3] - bb[1])
+        if (diag < 4f) return null
+        val v = rdp(xy, max(1.5f, 0.12f * diag))
+        if (v.size / 2 != 3) return null
+        val ax = v[0] - v[2]; val ay = v[1] - v[3]
+        val cx = v[4] - v[2]; val cy = v[5] - v[3]
+        val la = hypot(ax, ay); val lc = hypot(cx, cy)
+        if (la < 3f || lc < 3f || max(la, lc) > 2.5f * min(la, lc)) return null
+        val cosA = (ax * cx + ay * cy) / (la * lc)
+        if (cosA < -0.2f) return null // stumpfer als ~100°: kein Pfeilkopf
+        return Vee(v[2], v[3], max(la, lc))
     }
 
     /** Kontrollpunkte einer glatten Kurve durch den Strich (3–10 Punkte). */

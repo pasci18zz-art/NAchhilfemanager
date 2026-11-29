@@ -171,6 +171,10 @@ class SketchUiTest {
             vm.setPenColor(0xFF000000.toInt())
             vm.setEraserMode(EraserMode.STROKE)
             vm.setFill(0)
+            if (vm.config.zoomLocked) vm.toggleZoomLock()
+            if (vm.config.readMode) vm.toggleReadMode()
+            vm.setAutoShape(false); vm.setGuides(false); vm.setAutoAlign(false); vm.setPadActive(false)
+            vm.changeMarkShapes(false)
             vm.selectTool(Tool.PEN)
         }
         settle(1)
@@ -238,11 +242,11 @@ class SketchUiTest {
     fun shapesToolWithFillArrowsAndAxes() {
         val (scenario, view, vm) = launch()
         scenario.use {
-            scenario.step { vm.selectTool(Tool.SHAPES); vm.setShapeTool(ShapeTool.RECT); vm.setFill(0xFF1E5BD8.toInt(), 2) }
+            scenario.step { vm.selectTool(Tool.SHAPES); vm.setShapeTool(ShapeTool.RECT); vm.setFill(0xFF1E5BD8.toInt(), 0.35f) }
             scenario.step { pen(view, (0..10).map { (80f + it * 20f) to (100f + it * 12f) }) }
-            scenario.step { vm.setShapeTool(ShapeTool.ELLIPSE); vm.setFill(0xFFE53935.toInt(), 1) }
+            scenario.step { vm.setShapeTool(ShapeTool.ELLIPSE); vm.setFill(0xFFE53935.toInt(), 0.5f) }
             scenario.step { pen(view, (0..10).map { (380f + it * 25f) to (100f + it * 14f) }) }
-            scenario.step { vm.setShapeTool(ShapeTool.TRIANGLE); vm.setFill(0xFFFDD835.toInt(), 0) }
+            scenario.step { vm.setShapeTool(ShapeTool.TRIANGLE); vm.setFill(0xFFFDD835.toInt(), 1f) }
             scenario.step { pen(view, (0..10).map { (100f + it * 18f) to (300f + it * 15f) }) }
             scenario.step { vm.setShapeTool(ShapeTool.ARROW); vm.setShapeColor(0xFFE53935.toInt()); vm.setShapeWidth(3f) }
             scenario.step { pen(view, (0..10).map { (360f + it * 25f) to (330f + it * 8f) }) }
@@ -345,10 +349,11 @@ class SketchUiTest {
             val inks = vm.document.items.filterIsInstance<InkItem>().filter { it.pen == PenType.STIFT }
             assertEquals(2, inks.size)
 
-            // Textmarker liegt beim Export zuerst (unter der Schrift)
+            // Textmarker wird als durchsichtiger Samsung-Textmarker (Marker3) exportiert
             val strokes = NotesExport.toSdocxStrokes(vm.exportCopy())
-            val hl = strokes.indexOfFirst { abs(it.size - vm.config.highlighterSize) < 0.01 }
-            assertEquals(0, hl)
+            val hl = strokes.single { it.pen == de.nachhilfemanager.skizze.sdocx.SdocxPen.MARKER }
+            assertTrue("durchsichtig", (hl.color ushr 24) in 40..140)
+            assertEquals(vm.config.highlighterSize.toDouble(), hl.size, 0.01)
             compose.onRoot().captureRoboImage("build/screens/10_radierer_marker_fueller.png")
         }
     }
@@ -377,7 +382,7 @@ class SketchUiTest {
         val (scenario, view, _) = launch()
         scenario.use {
             scenario.step { pen(view, wobblyLine(100f, 200f, 400f, 260f)) }
-            compose.onNodeWithTag("inNotesOeffnen").performClick()
+            compose.onNodeWithContentDescription("In Samsung Notes öffnen").performClick()
             settle(6)
             compose.onNodeWithText("Samsung Notes ließ sich nicht direkt öffnen").assertExists()
         }
@@ -389,7 +394,7 @@ class SketchUiTest {
         val (scenario, view, vm) = launch()
         scenario.use {
             scenario.step { pen(view, circle(200f, 220f, 70f), hold = true) }
-            scenario.step { vm.selectTool(Tool.SHAPES); vm.setShapeTool(ShapeTool.RECT); vm.setFill(0xFF2E7D32.toInt(), 2) }
+            scenario.step { vm.selectTool(Tool.SHAPES); vm.setShapeTool(ShapeTool.RECT); vm.setFill(0xFF2E7D32.toInt(), 0.35f) }
             scenario.step { pen(view, (0..10).map { (360f + it * 22f) to (150f + it * 15f) }) }
             compose.onRoot().captureRoboImage("build/screens/11_dunkel.png")
         }
@@ -423,5 +428,152 @@ class SketchUiTest {
             assertEquals(ShapeKind.LINE, l.kind)
             assertTrue(hypot(l.pts[2] - 500f, l.pts[3] - 600f) < 6f)
         }
+    }
+
+    /** Regressionstest: Rechteck-Auswahl führte zum Absturz (Lasso wurde vor dem Auswerten geleert). */
+    @Test
+    fun rectangleSelectionWorks() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, circle(200f, 200f, 50f), hold = true) }
+            scenario.step { pen(view, wobblyLine(100f, 400f, 400f, 420f)) }
+            scenario.step { vm.selectTool(Tool.SELECT); vm.setSelectMode(de.nachhilfemanager.skizze.ui.SelectMode.RECT) }
+            // Rechteck um den Kreis aufziehen
+            scenario.step { pen(view, listOf(120f to 120f, 200f to 200f, 290f to 290f)) }
+            assertNotNull(vm.selection)
+            assertEquals(1, vm.selection!!.count)
+            // Rechteck um alles
+            scenario.step { pen(view, listOf(60f to 60f, 300f to 300f, 460f to 470f)) }
+            assertEquals(2, vm.selection!!.count)
+            compose.onRoot().captureRoboImage("build/screens/13_rechteck_auswahl.png")
+            // Stil: Farbe und Stärke der Auswahl ändern
+            compose.onNodeWithContentDescription("Stil").performClick(); settle()
+            scenario.step { view.restyleSelection(5f) }
+            assertTrue(vm.document.items.all { (it as? ShapeItem)?.strokeWidth == 5f || (it as? InkItem)?.size == 5f })
+        }
+    }
+
+    @Test
+    fun laserZoomLockAndReadModeDoNotChangeTheNote() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { vm.selectTool(Tool.LASER) }
+            scenario.step { pen(view, wobblyLine(100f, 200f, 500f, 260f)) }
+            assertEquals(0, vm.document.items.size)
+            // Zoom-Sperre: Finger verschiebt die Seite nicht
+            scenario.step { vm.selectTool(Tool.PEN); vm.toggleZoomLock() }
+            val before = view.pageRect()
+            scenario.step { view.fitToScreen() }
+            scenario.step { pen(view, (0..10).map { (300f + it * 20f) to (500f + it * 30f) }, stylus = false) }
+            assertEquals(before, view.pageRect())
+            // Lesemodus: Stift zeichnet nichts
+            scenario.step { vm.toggleZoomLock(); vm.toggleReadMode() }
+            scenario.step { pen(view, wobblyLine(100f, 300f, 400f, 320f)) }
+            assertEquals(0, vm.document.items.size)
+            scenario.step { vm.toggleReadMode() }
+            scenario.step { pen(view, wobblyLine(100f, 300f, 400f, 320f)) }
+            assertEquals(1, vm.document.items.size)
+        }
+    }
+
+    @Test
+    fun veeAtLineEndBecomesArrowAndAutoShape() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, wobblyLine(100f, 300f, 400f, 302f), hold = true) }
+            val line = vm.document.items.single() as ShapeItem
+            val ex = line.pts[2]; val ey = line.pts[3]
+            // „V“ an das rechte Ende zeichnen und halten → Pfeilspitze
+            scenario.step { pen(view, listOf((ex - 14f) to (ey - 12f), (ex - 7f) to (ey - 6f), ex to ey, (ex - 7f) to (ey + 6f), (ex - 14f) to (ey + 12f)), hold = true) }
+            assertEquals(1, vm.document.items.size)
+            assertTrue((vm.document.items.single() as ShapeItem).arrowEnd)
+            // Formen automatisch korrigieren: Kreis ohne Halten
+            scenario.step { vm.setAutoShape(true) }
+            scenario.step { pen(view, circle(300f, 600f, 70f)) }
+            assertEquals(ShapeKind.ELLIPSE, (vm.document.items.last() as ShapeItem).kind)
+            // kleine Handschrift bleibt Handschrift
+            scenario.step { pen(view, circle(100f, 800f, 6f)) }
+            assertTrue(vm.document.items.last() is InkItem)
+        }
+    }
+
+    @Test
+    fun handwritingToTextAndWritingPad() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, wobblyLine(100f, 200f, 300f, 210f)) }
+            scenario.step { pen(view, wobblyLine(100f, 230f, 300f, 236f)) }
+            val ink = vm.document.items.filterIsInstance<InkItem>()
+            scenario.step { view.replaceWithText(ink, "Hallo Welt", 0xFF000000.toInt()) }
+            val text = vm.document.items.single() as de.nachhilfemanager.skizze.model.TextItem
+            assertEquals("Hallo Welt", text.text)
+            assertTrue(NotesExport.toSdocxStrokes(vm.exportCopy()).size >= 8) // Text als Striche (einstrichige Schrift)
+            // Schreibfeld: Geschriebenes wird verkleinert an die Schreibposition übertragen
+            scenario.step { vm.setPadActive(true) }
+            settle()
+            compose.onNodeWithTag("schreibfeld").assertExists()
+            val padStroke = FloatArray(60) { i -> if (i % 2 == 0) 40f + i * 6f else 200f - 60f * kotlin.math.abs(kotlin.math.sin(i * 0.3f)) }
+            scenario.step { view.commitPad(listOf(padStroke), listOf(FloatArray(30) { 0.6f }), 150f, 200f) }
+            val added = vm.document.items.last() as InkItem
+            val b = de.nachhilfemanager.skizze.model.ItemRender.boundsOf(added.points)
+            assertEquals(view.padLineHeight * 60f / 150f, b[3] - b[1], 3f)
+            compose.onRoot().captureRoboImage("build/screens/14_schreibfeld_text.png")
+        }
+    }
+
+    @Test
+    fun toolbarMenusLookLikeSamsungNotes() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, wobblyLine(100f, 200f, 400f, 215f)) }
+            scenario.step { vm.selectTool(Tool.HIGHLIGHTER) }
+            scenario.step { pen(view, wobblyLine(95f, 210f, 405f, 212f)) }
+            scenario.step { vm.selectTool(Tool.SHAPES); vm.setShapeTool(ShapeTool.ELLIPSE); vm.setFill(0xFF0D4B9B.toInt(), 0.3f) }
+            scenario.step { pen(view, (0..10).map { (140f + it * 20f) to (160f + it * 12f) }) }
+            scenario.step { vm.selectTool(Tool.PEN) }
+            compose.onRoot().captureRoboImage("build/screens/15_leiste.png")
+            compose.onNodeWithContentDescription("Schrift-Assistent").performClick(); settle()
+            compose.onNodeWithTag("menue_assistent").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/16_menue_assistent.png")
+            compose.onNodeWithContentDescription("Schrift-Assistent").performClick(); settle()
+            compose.onNodeWithContentDescription("Mehr").performClick(); settle()
+            compose.onRoot().captureRoboImage("build/screens/17_menue_mehr.png")
+        }
+    }
+
+    /** Zwei Testnotizen für das Tablet: normale Striche und mit „Samsung-Form“-Markierung (experimentell). */
+    @Test
+    fun writeSampleNotes() {
+        if (!de.nachhilfemanager.skizze.model.StrokeFont.isLoaded) {
+            File("src/main/assets/fonts/ems_readability.txt").inputStream().use { de.nachhilfemanager.skizze.model.StrokeFont.load(it) }
+        }
+        val A = de.nachhilfemanager.skizze.model.Affine
+        val doc = de.nachhilfemanager.skizze.model.SketchDocument()
+        fun id() = doc.newId()
+        val wave = FloatArray(160) { i -> if (i % 2 == 0) 60f + i * 1.6f else 120f + 12f * sin(i * 0.12f) }
+        doc.items += InkItem(id(), PenType.STIFT, 0xFF000000.toInt(), 2f, wave)
+        doc.items += InkItem(id(), PenType.FUELLER, 0xFF0D4B9B.toInt(), 3f, wave.mapIndexed { i, v -> if (i % 2 == 1) v + 40f else v }.toFloatArray(), FloatArray(80) { 0.2f + 0.8f * it / 79f })
+        doc.items += InkItem(id(), PenType.BLEISTIFT, 0xFF545454.toInt(), 2.5f, wave.mapIndexed { i, v -> if (i % 2 == 1) v + 80f else v }.toFloatArray())
+        doc.items += InkItem(id(), PenType.TEXTMARKER, de.nachhilfemanager.skizze.model.ItemRender.withAlpha(0xFFFFE600.toInt(), 0.4f), 16f, floatArrayOf(50f, 120f, 320f, 120f))
+        doc.items += de.nachhilfemanager.skizze.model.TextItem(id(), "Text unter\ndurchsichtiger Füllung", 18f, 0xFF000000.toInt(), 1.35f, A.translate(395f, 110f))
+        doc.items += ShapeItem(id(), ShapeKind.POLYGON, floatArrayOf(380f, 80f, 640f, 80f, 640f, 220f, 380f, 220f), 0xFF000000.toInt(), 2f, de.nachhilfemanager.skizze.model.ItemRender.withAlpha(0xFF0D4B9B.toInt(), 0.3f))
+        doc.items += ShapeItem(id(), ShapeKind.ELLIPSE, floatArrayOf(200f, 400f, 300f, 400f, 200f, 460f), 0xFFE00000.toInt(), 2.5f, de.nachhilfemanager.skizze.model.ItemRender.withAlpha(0xFFE00000.toInt(), 0.25f))
+        doc.items += ShapeItem(id(), ShapeKind.POLYGON, floatArrayOf(420f, 500f, 520f, 330f, 620f, 500f), 0xFF077D55.toInt(), 2f, 0xFF077D55.toInt())
+        doc.items += ShapeItem(id(), ShapeKind.LINE, floatArrayOf(80f, 600f, 600f, 600f), 0xFF000000.toInt(), 2f, arrowEnd = true)
+        doc.items += ShapeItem(id(), ShapeKind.LINE, floatArrayOf(80f, 650f, 600f, 650f), 0xFF0D4B9B.toInt(), 2f, arrowStart = true, arrowEnd = true)
+        doc.items += ShapeItem(id(), ShapeKind.CURVE, floatArrayOf(80f, 800f, 220f, 700f, 360f, 820f, 600f, 720f), 0xFFE00000.toInt(), 2.5f, arrowEnd = true)
+        doc.items += ShapeItem(id(), ShapeKind.AXES, floatArrayOf(60f, 930f, 360f, 930f, 210f, 1000f, 210f, 840f), 0xFF000000.toInt(), 1.5f)
+        doc.items += de.nachhilfemanager.skizze.model.TextItem(id(), "Skizzenblock – Größe, Maß, 5 €", 20f, 0xFF000000.toInt(), 1.5f, A.translate(400f, 880f))
+        File("build/screens").mkdirs()
+        val plain = NotesExport.buildSdocx(doc, "Test – Striche")
+        val marked = NotesExport.buildSdocx(doc, "Test – Formobjekte", markShapes = true)
+        File("build/screens/Test-Striche.sdocx").writeBytes(plain)
+        File("build/screens/Test-Formobjekte.sdocx").writeBytes(marked)
+        listOf(plain, marked).forEach { bytes ->
+            val names = mutableListOf<String>()
+            ZipInputStream(ByteArrayInputStream(bytes)).use { z -> while (true) names += (z.nextEntry ?: break).name }
+            assertEquals(6, names.size)
+        }
+        NotesExport.renderItems(doc.items)?.let { bmp -> File("build/screens/Test-Vorschau.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
     }
 }

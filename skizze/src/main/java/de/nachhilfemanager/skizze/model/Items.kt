@@ -27,6 +27,15 @@ class Affine(val a: Float, val b: Float, val c: Float, val d: Float, val e: Floa
     /** Mittlerer Skalierungsfaktor (für Strichbreiten). */
     val scale: Float get() = sqrt(abs(a * d - b * c))
 
+    /** Verkettung: erst [o], dann diese Abbildung. */
+    operator fun times(o: Affine) = Affine(
+        a * o.a + c * o.b, b * o.a + d * o.b,
+        a * o.c + c * o.d, b * o.c + d * o.d,
+        a * o.e + c * o.f + e, b * o.e + d * o.f + f,
+    )
+
+    fun values() = floatArrayOf(a, b, c, d, e, f)
+
     companion object {
         val IDENTITY = Affine(1f, 0f, 0f, 1f, 0f, 0f)
         fun translate(dx: Float, dy: Float) = Affine(1f, 0f, 0f, 1f, dx, dy)
@@ -38,12 +47,13 @@ class Affine(val a: Float, val b: Float, val c: Float, val d: Float, val e: Floa
     }
 }
 
-/** Stiftarten wie in Samsung Notes. */
+/** Stiftarten wie in Samsung Notes. Reihenfolge nicht ändern (wird gespeichert) – neue nur hinten anfügen. */
 enum class PenType(val label: String) {
     FUELLER("Füller"),
-    STIFT("Stift"),
+    STIFT("Kugelschreiber"),
     BLEISTIFT("Bleistift"),
     TEXTMARKER("Textmarker"),
+    PINSEL("Pinsel"),
 }
 
 /** Ein Element auf der Seite: Handschrift oder Form. Elemente sind unveränderlich. */
@@ -120,6 +130,26 @@ class ShapeItem(
     override fun withId(newId: Long) = copy(id = newId)
 }
 
+/**
+ * Text (z. B. aus „Handschrift in Text“) in einer einstrichigen Schrift – so kommt er in Samsung Notes als
+ * saubere Striche an. [m] bildet den Textraum (Ursprung oben links, Einheiten) auf die Seite ab.
+ */
+class TextItem(
+    override val id: Long,
+    val text: String,
+    /** Schriftgröße (Geviert) in Einheiten. */
+    val size: Float,
+    val color: Int,
+    /** Strichstärke im Textraum. */
+    val weight: Float,
+    val m: Affine,
+) : Item() {
+    override fun transformed(m: Affine) = TextItem(id, text, size, color, weight, m * this.m)
+    override fun recolored(color: Int) = TextItem(id, text, size, color, weight, m)
+    override fun withId(newId: Long) = TextItem(newId, text, size, color, weight, m)
+    fun withWeight(w: Float) = TextItem(id, text, size, color, w, m)
+}
+
 /** Seitenformat. Maße wie in Samsung Notes. */
 enum class PageFormat(val width: Int, val height: Int) {
     PORTRAIT(720, 1018),
@@ -165,6 +195,14 @@ class SketchDocument(
                     d.writeBoolean(item.pressures != null)
                     item.pressures?.forEach { d.writeFloat(it) }
                 }
+                is TextItem -> {
+                    d.writeByte(2)
+                    d.writeUTF(item.text)
+                    d.writeFloat(item.size)
+                    d.writeInt(item.color)
+                    d.writeFloat(item.weight)
+                    item.m.values().forEach { d.writeFloat(it) }
+                }
                 is ShapeItem -> {
                     d.writeByte(1)
                     d.writeByte(item.kind.ordinal)
@@ -183,7 +221,7 @@ class SketchDocument(
 
     companion object {
         private const val MAGIC = 0x534B5A31 // "SKZ1"
-        private const val VERSION = 2
+        private const val VERSION = 3
 
         fun readFrom(input: InputStream): SketchDocument {
             val d = DataInputStream(input.buffered())
@@ -211,6 +249,14 @@ class SketchDocument(
                             val pts = FloatArray(pc * 2) { d.readFloat() }
                             val pr = if (d.readBoolean()) FloatArray(pc) { d.readFloat() } else null
                             list.add(InkItem(id, pen, color, size, pts, pr))
+                        }
+                        2 -> {
+                            val text = d.readUTF()
+                            val size = d.readFloat()
+                            val color = d.readInt()
+                            val weight = d.readFloat()
+                            val v = FloatArray(6) { d.readFloat() }
+                            list.add(TextItem(id, text, size, color, weight, Affine(v[0], v[1], v[2], v[3], v[4], v[5])))
                         }
                         else -> {
                             val kind = ShapeKind.entries[d.readByte().toInt()]

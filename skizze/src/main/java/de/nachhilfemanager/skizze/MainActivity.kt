@@ -14,6 +14,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import de.nachhilfemanager.skizze.export.NotesExport
+import de.nachhilfemanager.skizze.model.StrokeFont
 import de.nachhilfemanager.skizze.ui.ExportDialog
 import de.nachhilfemanager.skizze.ui.SketchActions
 import de.nachhilfemanager.skizze.ui.SketchScreen
@@ -29,6 +30,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Einstrichige Schrift für Text-Elemente (klein, wird einmal geladen)
+        runCatching { assets.open("fonts/ems_readability.txt").use { StrokeFont.load(it) } }
         val downloadsPath = Environment.DIRECTORY_DOWNLOADS + "/" + NotesExport.DOWNLOAD_FOLDER
         setContent {
             SkizzeTheme {
@@ -38,7 +41,7 @@ class MainActivity : ComponentActivity() {
                 var dialog by remember { mutableStateOf(ExportDialog.NONE) }
 
                 fun runExport(after: (NotesExport.Exported) -> Unit) {
-                    if (busy || vm.document.isEmpty) return
+                    if (busy || vm.empty) return
                     busy = true
                     scope.launch {
                         val result = runCatching { vm.export() }
@@ -66,7 +69,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         override fun copyImage() {
-                            if (vm.document.isEmpty) return
+                            if (vm.empty) return
                             val copy = vm.exportCopy()
                             scope.launch {
                                 val ok = withContext(Dispatchers.Default) {

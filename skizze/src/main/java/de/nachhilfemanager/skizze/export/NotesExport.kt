@@ -45,14 +45,8 @@ object NotesExport {
     private fun fileStem(now: Date): String =
         "Skizze_" + SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.GERMANY).format(now)
 
-    /**
-     * Alle Striche der Skizze in Zeichenreihenfolge: Textmarker zuerst (liegen unter der Schrift),
-     * dann Handschrift und Formen (Füllung vor Umriss) so, wie sie in der App zu sehen sind.
-     */
-    fun renderStrokes(doc: SketchDocument): List<RStroke> {
-        val all = doc.items.map { ItemRender.strokes(it) }
-        return all.flatten().filter { it.kind == RKind.HIGHLIGHT } + all.flatten().filter { it.kind != RKind.HIGHLIGHT }
-    }
+    /** Alle Striche der Skizze in Zeichenreihenfolge (Füllung vor Umriss) – so, wie sie in der App liegen. */
+    fun renderStrokes(doc: SketchDocument): List<RStroke> = doc.items.flatMap { ItemRender.strokes(it) }
 
     /** Wandelt die Skizze in Samsung-Notes-Striche um (Punktabstand ≤ 2 Einheiten, lange Striche geteilt). */
     fun toSdocxStrokes(doc: SketchDocument): List<SdocxStroke> {
@@ -61,35 +55,40 @@ object NotesExport {
             val xy = DoubleArray(s.pts.size) { s.pts[it].toDouble() }
             val dense = SdocxWriter.densify(if (xy.size == 2) xy + doubleArrayOf(xy[0] + 0.0625, xy[1]) else xy)
             val n = dense.size / 2
-            val pen = if (s.kind == RKind.PENCIL) SdocxPen.PENCIL else SdocxPen.PEN
+            val pen = when (s.kind) {
+                RKind.PENCIL -> SdocxPen.PENCIL
+                RKind.MARKER -> SdocxPen.MARKER
+                RKind.PEN -> SdocxPen.PEN
+            }
             var start = 0
             while (start < n - 1) {
                 val end = min(n - 1, start + SdocxWriter.MAX_STROKE_POINTS - 1)
-                out += SdocxStroke(dense.copyOfRange(start * 2, (end + 1) * 2), s.width.toDouble(), s.color, pen)
+                out += SdocxStroke(dense.copyOfRange(start * 2, (end + 1) * 2), s.width.toDouble(), s.color, pen, s.shape)
                 start = end // Teilstücke teilen sich den Verbindungspunkt
             }
         }
         return out
     }
 
-    fun buildSdocx(doc: SketchDocument, title: String): ByteArray =
+    fun buildSdocx(doc: SketchDocument, title: String, markShapes: Boolean = false): ByteArray =
         SdocxWriter.build(
             title = title,
             pageWidth = doc.format.width,
             pageHeight = doc.format.height,
             background = 0xFFFFFFFF.toInt(),
             strokes = toSdocxStrokes(doc),
+            markShapes = markShapes,
         ).deflatedBytes()
 
     /**
      * Schreibt die Notiz in den App-Cache (für Samsung Notes/Teilen) und zusätzlich nach
      * „Download/Skizzenblock“, damit sie auch über „Eigene Dateien“ geöffnet werden kann.
      */
-    fun export(context: Context, doc: SketchDocument): Exported {
+    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false): Exported {
         val now = Date()
         val title = title(now)
         val name = fileStem(now) + ".sdocx"
-        val bytes = buildSdocx(doc, title)
+        val bytes = buildSdocx(doc, title, markShapes)
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
         dir.listFiles()?.forEach { if (it.name.endsWith(".sdocx")) it.delete() }
         val file = File(dir, name)
@@ -174,8 +173,7 @@ object NotesExport {
      */
     fun renderImage(doc: SketchDocument, pxPerUnit: Float = 3f, maxSide: Int = 4096): Bitmap? {
         if (doc.isEmpty) return null
-        val strokes = renderStrokes(doc)
-        val bb = ItemRender.bounds(strokes)
+        val bb = ItemRender.bounds(renderStrokes(doc))
         val pad = 6f
         val l = floor(bb[0] - pad); val t = floor(bb[1] - pad); val r = ceil(bb[2] + pad); val b = ceil(bb[3] + pad)
         val scale = min(pxPerUnit, maxSide / max(r - l, b - t))
@@ -185,19 +183,55 @@ object NotesExport {
         val c = Canvas(bmp)
         c.scale(scale, scale)
         c.translate(-l, -t)
+        drawItems(c, doc.items)
+        return bmp
+    }
+
+    /**
+     * Vorschaubild einzelner Elemente (z. B. für „Begradigen“ und „In Text“). [area] = Seitenrechteck
+     * [l, t, r, b]; ohne Angabe die Grenzen der Elemente. Weißer Hintergrund.
+     */
+    fun renderItems(items: List<de.nachhilfemanager.skizze.model.Item>, area: FloatArray? = null, maxSide: Int = 1400): Bitmap? {
+        if (items.isEmpty()) return null
+        val bb = area ?: ItemRender.bounds(items.flatMap { ItemRender.strokes(it) })
+        val pad = 8f
+        val l = bb[0] - pad; val t = bb[1] - pad; val r = bb[2] + pad; val b = bb[3] + pad
+        val scale = min(3f, maxSide / max(r - l, b - t))
+        val bmp = Bitmap.createBitmap(max(1, ceil((r - l) * scale).toInt()), max(1, ceil((b - t) * scale).toInt()), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(0xFFFFFFFF.toInt())
+        c.scale(scale, scale)
+        c.translate(-l, -t)
+        drawItems(c, items)
+        return bmp
+    }
+
+    /** Zeichnet Elemente wie in der App: Flächen, dann sichtbare Striche (Textmarker/Bleistift durchsichtig). */
+    fun drawItems(c: Canvas, items: List<de.nachhilfemanager.skizze.model.Item>) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        for (s in strokes) {
-            paint.color = s.color
-            if (s.kind == RKind.PENCIL) paint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
-            paint.strokeWidth = s.width
-            c.drawPath(Path().apply {
-                moveTo(s.pts[0], s.pts[1])
-                for (i in 1 until s.pts.size / 2) lineTo(s.pts[2 * i], s.pts[2 * i + 1])
-            }, paint)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        for (item in items) {
+            for (f in ItemRender.fills(item)) {
+                fill.color = f.color
+                c.drawPath(Path().apply {
+                    moveTo(f.poly[0], f.poly[1])
+                    for (i in 1 until f.poly.size / 2) lineTo(f.poly[2 * i], f.poly[2 * i + 1])
+                    close()
+                }, fill)
+            }
+            for (s in ItemRender.strokes(item)) {
+                if (s.exportOnly) continue
+                paint.color = s.color
+                if (s.kind == RKind.PENCIL) paint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
+                paint.strokeWidth = s.width
+                c.drawPath(Path().apply {
+                    moveTo(s.pts[0], s.pts[1])
+                    for (i in 1 until s.pts.size / 2) lineTo(s.pts[2 * i], s.pts[2 * i + 1])
+                }, paint)
+            }
         }
-        return bmp
     }
 
     /** Legt die Skizze als Bild in die Zwischenablage. In Samsung Notes: lange tippen → Einfügen. */

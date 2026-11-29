@@ -22,6 +22,8 @@ class SdocxStroke(
     val size: Double,
     val color: Int,
     val pen: SdocxPen = SdocxPen.PEN,
+    /** Als Form markieren (wie Samsungs eigene „Auto-Formen“) – experimentell. */
+    val shape: Boolean = false,
 ) {
     init {
         require(xy.size % 2 == 0) { "xy muss Paare enthalten" }
@@ -42,13 +44,18 @@ enum class SdocxPen(
     val setting: String,
     val settingId: Int,
     val flex2000: Float,
+    /** Masken des Strich-Datensatzes wie in den Samsung-Beispielen (§3.6, §3.7). */
+    val mask1: Int,
+    val flexMask: Int,
 ) {
     /** „Stift“ (InkPen2) */
-    PEN("com.samsung.android.sdk.pen.pen.preload.InkPen2", 0, "9;", 1, 0.33f),
+    PEN("com.samsung.android.sdk.pen.pen.preload.InkPen2", 0, "9;", 1, 0.33f, 0x0425, 0x258E),
     /** „Bleistift“ (Pencil2) – mit Körnung, deckt höchstens ca. 73 % */
-    PENCIL("com.samsung.android.sdk.pen.pen.preload.Pencil2", 2, "15;", 3, java.lang.Float.intBitsToFloat(0x3EF15AE4));
+    PENCIL("com.samsung.android.sdk.pen.pen.preload.Pencil2", 2, "15;", 3, java.lang.Float.intBitsToFloat(0x3EF15AE4), 0x0425, 0x258E),
+    /** „Textmarker“ (Marker3) – durchsichtig über die Farbe (Alpha), wie Samsungs eigener Textmarker */
+    MARKER("com.samsung.android.sdk.pen.pen.preload.Marker3", 4, "5;", 5, 2f, 0x0465, 0x248E);
 
-    /** Rand des gezeichneten Bereichs (§8): InkPen2 gemessen, Pencil2 wie BrushPen angenommen. */
+    /** Rand des gezeichneten Bereichs (§8): InkPen2 gemessen, die anderen wie BrushPen angenommen. */
     fun pad(size: Double) = if (this == PEN) size / 2 + 4 else size + 4
 }
 
@@ -83,8 +90,8 @@ object SdocxWriter {
     private const val MEDIA_INFO_VERSION = 5500
     private const val UUID_EPOCH = 0x01B21DD213814000L
 
-    private const val STROKE_MASK1 = 0x0425      // kompakte Punkte + Neigung/Ausrichtung
-    private const val STROKE_FLEX_MASK = 0x258E  // Einstellung, Farbe, Größe, Stiftname, 0x100, 0x400, 0x2000
+    /** Schlüssel, mit dem Samsung Notes Striche als Form („Auto-Form“) kennzeichnet (§3.5). */
+    private const val SHAPE_KEY = "extra_key_stroke_shape"
     private const val PEN_TILT = 0.506f
     private const val PEN_ORIENTATION = -1.571f
 
@@ -148,6 +155,7 @@ object SdocxWriter {
         strokes: List<SdocxStroke>,
         nowMicros: Long = System.currentTimeMillis() * 1000L,
         ids: IdSource = RandomIds,
+        markShapes: Boolean = false,
     ): Built {
         require(strokes.isNotEmpty()) { "Keine Striche" }
         require(strokes.size <= MAX_STROKES) { "Zu viele Striche (${strokes.size})" }
@@ -159,7 +167,7 @@ object SdocxWriter {
         }
         var penDown = now - durations.sum() * 1000L
         val objects = strokes.mapIndexed { i, stroke ->
-            val obj = packStrokeObject(stroke, ids.uuid(penDown), now - (strokes.size - i), penDown, pageWidth, pageHeight)
+            val obj = packStrokeObject(stroke, ids.uuid(penDown), now - (strokes.size - i), penDown, pageWidth, pageHeight, markShapes && stroke.shape)
             penDown += durations[i] * 1000L
             obj
         }
@@ -169,6 +177,7 @@ object SdocxWriter {
         val pens = buildList {
             add(SdocxPen.PEN)
             if (strokes.any { it.pen == SdocxPen.PENCIL }) add(SdocxPen.PENCIL)
+            if (strokes.any { it.pen == SdocxPen.MARKER }) add(SdocxPen.MARKER)
         }
         val note = buildNoteFile(title, pages, now, ids, pens)
         val noteWidth = pages.maxOf { it.width }
@@ -226,6 +235,7 @@ object SdocxWriter {
         penDownMicros: Long,
         pageWidth: Int,
         pageHeight: Int,
+        markShape: Boolean = false,
     ): PackedObject {
         val n = stroke.pointCount
         require(n in 2..MAX_STROKE_POINTS) { "Strich mit $n Punkten" }
@@ -268,23 +278,40 @@ object SdocxWriter {
         val geometryBytes = geometry.toByteArray()
 
         val pen = stroke.pen
+        // Flexible Felder in aufsteigender Bit-Reihenfolge (§3.6)
         val flexible = ByteWriter()
-        flexible.u32(pen.settingId).u32(stroke.color).f32(size.toFloat()).u32(pen.nameId)
-            .f32(size.toFloat()).u32(1).f32(pen.flex2000)
+        val fm = pen.flexMask
+        if (fm and 0x2 != 0) flexible.u32(pen.settingId)
+        if (fm and 0x4 != 0) flexible.u32(stroke.color)
+        if (fm and 0x8 != 0) flexible.f32(size.toFloat())
+        if (fm and 0x80 != 0) flexible.u32(pen.nameId)
+        if (fm and 0x100 != 0) flexible.f32(size.toFloat())
+        if (fm and 0x400 != 0) flexible.u32(1)
+        if (fm and 0x2000 != 0) flexible.f32(pen.flex2000)
         val flexibleBytes = flexible.toByteArray()
         val flexibleOffset = 20 + geometryBytes.size
 
         val own = ByteWriter()
         own.u32(flexibleOffset + flexibleBytes.size).u16(1).u32(flexibleOffset)
-            .u8(2).u16(STROKE_MASK1).u8(4).u32(STROKE_FLEX_MASK).u16(n)
+            .u8(2).u16(pen.mask1).u8(4).u32(pen.flexMask).u16(n)
             .bytes(geometryBytes).bytes(flexibleBytes)
 
         val rect = doubleArrayOf(minX, minY, maxX, maxY)
+        // Objektbasis (§3.5); als Form markiert zusätzlich Drehung (0x1) und Zusatzdaten (0x20)
+        val baseFlex = ByteWriter()
+        if (markShape) {
+            val key = (SHAPE_KEY + "\u0000").toByteArray(Charsets.US_ASCII)
+            baseFlex.f32(0f)
+            baseFlex.u8(2).u16(1).u16(key.size).bytes(key).u32(1)
+        }
+        baseFlex.u64(penDownMicros + duration * 1000L).u32(pageWidth).u32(pageHeight)
+        val baseFlexBytes = baseFlex.toByteArray()
+        val baseFlexMask = if (markShape) 0x6021 else 0x6000
         val base = ByteWriter()
-        base.u32(121).u16(0).u32(105).u8(2).u16(0x01BF).u8(4).u32(0x6000).u32(FORMAT_VERSION)
+        base.u32(105 + baseFlexBytes.size).u16(0).u32(105).u8(2).u16(0x01BF).u8(4).u32(baseFlexMask).u32(FORMAT_VERSION)
             .u16(36).bytes(objectId.toByteArray(Charsets.UTF_8)).u64(saveTime)
         rect.forEach { base.f64(it) }
-        base.u32(0).u8(0).u64(penDownMicros + duration * 1000L).u32(pageWidth).u32(pageHeight)
+        base.u32(0).u8(0).bytes(baseFlexBytes)
 
         val payload = base.toByteArray() + own.toByteArray()
         val hash = identityHash(objectId, saveTime)

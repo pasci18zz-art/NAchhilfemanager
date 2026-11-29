@@ -2,7 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Bewusst KEINE Internet-Berechtigung: Die App arbeitet vollständig offline. -->
+    <!-- Internet nur für das einmalige Laden des deutschen Handschrift-Erkennungsmodells (ML Kit).
+         Zeichnen, Speichern und die Übergabe an Samsung Notes funktionieren vollständig offline. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Samsung Notes muss sichtbar sein, damit die App die Notiz direkt dort öffnen kann. -->
     <queries>

@@ -17,22 +17,27 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import de.nachhilfemanager.skizze.model.Affine
 import de.nachhilfemanager.skizze.model.FloatList
+import de.nachhilfemanager.skizze.model.HandwritingCleanup
 import de.nachhilfemanager.skizze.model.InkItem
 import de.nachhilfemanager.skizze.model.Item
 import de.nachhilfemanager.skizze.model.ItemRender
 import de.nachhilfemanager.skizze.model.PageBackground
 import de.nachhilfemanager.skizze.model.PenType
+import de.nachhilfemanager.skizze.model.RFill
 import de.nachhilfemanager.skizze.model.RKind
 import de.nachhilfemanager.skizze.model.RStroke
 import de.nachhilfemanager.skizze.model.ShapeItem
 import de.nachhilfemanager.skizze.model.ShapeKind
 import de.nachhilfemanager.skizze.model.ShapeRecognizer
 import de.nachhilfemanager.skizze.model.SketchDocument
+import de.nachhilfemanager.skizze.model.StrokeFont
 import de.nachhilfemanager.skizze.model.StrokeGeometry
+import de.nachhilfemanager.skizze.model.TextItem
 import java.util.IdentityHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -41,10 +46,11 @@ import kotlin.math.round
 /**
  * Zeichenfläche: eine Samsung-Notes-Seite (720 Einheiten breit).
  *
- * - S Pen zeichnet, Finger verschieben/zoomen (abschaltbar), S-Pen-Seitentaste = Radierer.
- * - Zeichnen und am Ende halten: Linien werden gerade, Formen sauber, Kurven bearbeitbar.
+ * - S Pen zeichnet, Finger verschieben/zoomen (abschaltbar, Zoom-Sperre), S-Pen-Seitentaste = Radierer.
+ * - Zeichnen und am Ende halten: Linien werden gerade, Formen sauber, Kurven bearbeitbar, „V“ an Linien = Pfeil.
  * - Formen haben Kontrollpunkte (wie in GoodNotes): Punkte ziehen verändert die Form bzw. die Kurve.
- * - Auswahl (Lasso/Rechteck): verschieben, skalieren, drehen, Aktionsleiste in der Oberfläche.
+ * - Auswahl (Lasso/Rechteck): verschieben, skalieren, drehen; Aktionsleiste in der Oberfläche.
+ * - Laserpointer, Schreibhilfe (Hilfslinien, Zeilen automatisch begradigen), Schreibfeld-Position.
  */
 class SketchView(context: Context) : View(context) {
 
@@ -69,11 +75,14 @@ class SketchView(context: Context) : View(context) {
     var config = ToolConfig()
         set(value) {
             val toolChanged = value.tool != field.tool
+            val old = field
             field = value
             if (toolChanged) {
+                finishAutoAlignLine()
                 clearSelectionInternal()
                 notifySelection()
             }
+            if (value.readMode && !old.readMode) { clearSelectionInternal(); notifySelection() }
             invalidate()
         }
 
@@ -104,7 +113,7 @@ class SketchView(context: Context) : View(context) {
     private val pageH get() = document.format.height.toFloat()
 
     // Darstellung
-    private class Rendered(val strokes: List<RStroke>, val paths: List<Path>, val bounds: FloatArray)
+    private class Rendered(val strokes: List<RStroke>, val paths: List<Path>, val fills: List<Pair<RFill, Path>>, val bounds: FloatArray)
     private val renderCache = IdentityHashMap<Item, Rendered>()
     private var node: RenderNode? = null
     private var nodeDirty = true
@@ -113,6 +122,7 @@ class SketchView(context: Context) : View(context) {
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
     private val surroundPaint = Paint()
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -120,7 +130,7 @@ class SketchView(context: Context) : View(context) {
     }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val accent = 0xFF2F7CF6.toInt()
+    private val accent = 0xFF3E7BFA.toInt()
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.4f * density; color = accent
         pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
@@ -129,7 +139,7 @@ class SketchView(context: Context) : View(context) {
         style = Paint.Style.STROKE; strokeWidth = 1.6f * density; color = 0xFF5B6475.toInt()
         pathEffect = DashPathEffect(floatArrayOf(5f * density, 5f * density), 0f)
     }
-    private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x142F7CF6 }
+    private val lassoFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x143E7BFA }
     private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
     private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.8f * density; color = accent
@@ -139,9 +149,16 @@ class SketchView(context: Context) : View(context) {
         style = Paint.Style.STROKE; strokeWidth = 1.5f * density; color = 0x99505A70.toInt()
     }
     private val eraserFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22505A70 }
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0x803E7BFA.toInt()
+    }
+    private val laserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private val caretPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
 
     // Eingabe
-    private enum class Mode { NONE, DRAW, HOLD, SHAPE, ERASE, LASSO, TRANSFORM, HANDLE, NAVIGATE }
+    private enum class Mode { NONE, DRAW, HOLD, SHAPE, ERASE, LASSO, TRANSFORM, HANDLE, NAVIGATE, LASER, CARET, IGNORE }
     private var mode = Mode.NONE
     private var activePointerId = -1
     private var drawPen = PenType.STIFT
@@ -185,6 +202,23 @@ class SketchView(context: Context) : View(context) {
     private var lastHandleTapTime = 0L
     private var lastHandleTapIndex = -1
 
+    // Laserpointer: Spur (x, y in px, Zeit)
+    private class LaserPoint(val x: Float, val y: Float, val t: Long)
+    private val laserTrail = ArrayList<LaserPoint>()
+
+    // Schreibhilfe
+    private var guideRowTop = Float.NaN
+    private var guideUntil = 0L
+    private val alignLineIds = ArrayList<Long>()
+    private var alignBand = FloatArray(2)
+
+    // Schreibfeld: Einfügeposition (Seiteneinheiten, Grundlinie)
+    var caretX = 40f
+        private set
+    var caretY = 80f
+        private set
+    private var caretLineStart = 40f
+
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
             zoomAround(zoom * d.scaleFactor, d.focusX, d.focusY)
@@ -223,6 +257,7 @@ class SketchView(context: Context) : View(context) {
         val ids = document.items.mapTo(HashSet()) { it.id }
         if (selected.retainAll(ids)) notifySelection()
         if (editShapeId != null && editShapeId !in ids) editShapeId = null
+        alignLineIds.retainAll(ids)
         nodeDirty = true
         if (formatChanged) { fitPending = true; requestFit() }
         invalidate()
@@ -237,7 +272,6 @@ class SketchView(context: Context) : View(context) {
     val hasSelection: Boolean get() = selected.isNotEmpty()
 
     fun selectAll() {
-        if (config.tool != Tool.SELECT) return
         selected.clear()
         document.items.forEach { selected += it.id }
         editShapeId = null
@@ -251,6 +285,10 @@ class SketchView(context: Context) : View(context) {
     }
 
     fun selectedItems(): List<Item> = document.items.filter { it.id in selected }
+
+    /** Handschrift für „In Text“ und „Begradigen“: Auswahl oder – ohne Auswahl – die ganze Seite. */
+    fun inkTargets(): List<InkItem> =
+        (if (selected.isNotEmpty()) selectedItems() else document.items).filterIsInstance<InkItem>().filter { it.pen != PenType.TEXTMARKER }
 
     fun deleteSelection() {
         if (selected.isEmpty()) return
@@ -277,7 +315,20 @@ class SketchView(context: Context) : View(context) {
         edited()
     }
 
-    fun recolorSelection(color: Int) = replaceSelected { it.recolored(color) }
+    fun recolorSelection(color: Int) = replaceSelected {
+        // Textmarker behält seine Durchsichtigkeit
+        if (it is InkItem && it.pen == PenType.TEXTMARKER) it.recolored((it.color and 0xFF000000.toInt()) or (color and 0xFFFFFF))
+        else it.recolored(color)
+    }
+
+    /** Strichstärke der Auswahl ändern (Handschrift, Formen-Umriss, Text). */
+    fun restyleSelection(width: Float) = replaceSelected {
+        when (it) {
+            is InkItem -> InkItem(it.id, it.pen, it.color, if (it.pen == PenType.TEXTMARKER) width * 5f else width, it.points, it.pressures)
+            is ShapeItem -> it.copy(strokeWidth = width)
+            is TextItem -> it.withWeight(width / max(0.01f, it.m.scale))
+        }
+    }
 
     fun fillSelection(fill: Int) = replaceSelected { if (it is ShapeItem && it.canFill) it.copy(fillColor = fill) else it }
 
@@ -322,6 +373,32 @@ class SketchView(context: Context) : View(context) {
         edited()
     }
 
+    /** Ersetzt Elemente (gleiche IDs), z. B. nach „Handschrift begradigen“. */
+    fun replaceItems(replacements: Map<Long, Item>) {
+        if (replacements.isEmpty()) return
+        for (i in document.items.indices) replacements[document.items[i].id]?.let { document.items[i] = it }
+        edited()
+    }
+
+    /**
+     * Ersetzt Handschrift durch Text (einstrichige Schrift) an derselben Stelle. Die Schriftgröße richtet sich nach
+     * der Zeilenhöhe der Handschrift.
+     */
+    fun replaceWithText(ink: List<InkItem>, text: String, color: Int) {
+        if (ink.isEmpty() || text.isBlank()) return
+        val lines = HandwritingCleanup.lines(ink)
+        val lineH = lines.map { it.bottom - it.top }.sorted().let { it[it.size / 2] }
+        val size = (lineH * 0.95f).coerceIn(10f, 80f)
+        val l = lines.minOf { it.left }; val t = lines.minOf { it.top }
+        val item = TextItem(document.newId(), text.trim(), size, color, size * StrokeFont.WEIGHT, Affine.translate(l, t))
+        val ids = ink.mapTo(HashSet()) { it.id }
+        val index = document.items.indexOfFirst { it.id in ids }.coerceAtLeast(0)
+        document.items.removeAll { it.id in ids }
+        document.items.add(index.coerceAtMost(document.items.size), item)
+        selected.clear(); selected += item.id
+        edited()
+    }
+
     private fun replaceSelected(f: (Item) -> Item) {
         if (selected.isEmpty()) return
         var changed = false
@@ -346,6 +423,44 @@ class SketchView(context: Context) : View(context) {
         selected.clear()
         editShapeId = null
         liveMatrix = null
+    }
+
+    // --- Schreibfeld --------------------------------------------------------------------------
+
+    /** Zeilenhöhe der Schrift aus dem Schreibfeld in Seiteneinheiten. */
+    val padLineHeight = 26f
+
+    /**
+     * Übernimmt Striche aus dem Schreibfeld: [strokes] in Schreibfeld-px (x, y), [pressures] je Punkt,
+     * [padLine] = Höhe von Oberlinie bis Grundlinie im Schreibfeld, [padBaseline] = y der Grundlinie.
+     */
+    fun commitPad(strokes: List<FloatArray>, pressures: List<FloatArray>, padLine: Float, padBaseline: Float) {
+        if (strokes.isEmpty()) return
+        val s = padLineHeight / padLine
+        var left = Float.MAX_VALUE; var right = -Float.MAX_VALUE
+        strokes.forEach { p -> for (i in 0 until p.size / 2) { left = min(left, p[2 * i]); right = max(right, p[2 * i]) } }
+        val chunkW = (right - left) * s
+        if (caretX + chunkW > pageW - 24f && caretX > caretLineStart + 1f) newPadLine()
+        val pen = if (config.penType == PenType.TEXTMARKER) PenType.STIFT else config.penType
+        val added = ArrayList<Item>()
+        strokes.forEachIndexed { k, p ->
+            val pts = FloatArray(p.size) { i -> if (i % 2 == 0) caretX + (p[i] - left) * s else caretY + (p[i] - padBaseline) * s }
+            val (sm, pr) = if (pts.size >= 6) StrokeGeometry.smooth(pts, pressures[k]) else pts to pressures[k]
+            val usesPressure = pen == PenType.FUELLER || pen == PenType.PINSEL
+            added += InkItem(document.newId(), pen, config.penColor, config.penSize, sm, if (usesPressure) pr else null)
+        }
+        document.items.addAll(added)
+        caretX += chunkW + padLineHeight * 0.35f
+        edited()
+    }
+
+    fun padSpace() { caretX += padLineHeight * 0.6f; invalidate() }
+
+    fun newPadLine() {
+        caretX = caretLineStart
+        caretY += padLineHeight * 1.7f
+        if (caretY > pageH - 20f) caretY = pageH - 20f
+        invalidate()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -414,15 +529,17 @@ class SketchView(context: Context) : View(context) {
     // Zeichnen
     // -----------------------------------------------------------------------------------------
 
+    private fun pathOf(pts: FloatArray, close: Boolean = false) = Path().apply {
+        moveTo(pts[0], pts[1])
+        for (i in 1 until pts.size / 2) lineTo(pts[2 * i], pts[2 * i + 1])
+        if (close) close()
+    }
+
     private fun rendered(item: Item): Rendered = renderCache.getOrPut(item) {
         val strokes = ItemRender.strokes(item)
-        val paths = strokes.map { s ->
-            Path().apply {
-                moveTo(s.pts[0], s.pts[1])
-                for (i in 1 until s.pts.size / 2) lineTo(s.pts[2 * i], s.pts[2 * i + 1])
-            }
-        }
-        Rendered(strokes, paths, ItemRender.bounds(strokes))
+        val visible = strokes.filter { !it.exportOnly }
+        val fills = ItemRender.fills(item).map { it to pathOf(it.poly, close = true) }
+        Rendered(visible, visible.map { pathOf(it.pts) }, fills, ItemRender.bounds(strokes))
     }
 
     private fun paintFor(s: RStroke): Paint {
@@ -432,24 +549,19 @@ class SketchView(context: Context) : View(context) {
         return strokePaint
     }
 
-    /** Textmarker zuerst (liegt unter der Schrift, wie beim Export), dann alles andere in Reihenfolge. */
+    /** Elemente in Reihenfolge: zuerst die (durchsichtigen) Flächen, dann die Striche jedes Elements. */
     private fun drawItems(canvas: Canvas, items: List<Item>) {
-        for (pass in 0..1) {
-            for (item in items) {
-                val r = rendered(item)
-                for (i in r.strokes.indices) {
-                    val s = r.strokes[i]
-                    if ((s.kind == RKind.HIGHLIGHT) != (pass == 0)) continue
-                    canvas.drawPath(r.paths[i], paintFor(s))
-                }
-            }
+        for (item in items) {
+            val r = rendered(item)
+            for ((f, p) in r.fills) { fillPaint.color = f.color; canvas.drawPath(p, fillPaint) }
+            for (i in r.strokes.indices) canvas.drawPath(r.paths[i], paintFor(r.strokes[i]))
         }
     }
 
     override fun onDraw(canvas: Canvas) {
         // Nur den eigenen Bereich füllen (drawColor würde in Compose auch die Leisten darüber übermalen)
         canvas.clipRect(0, 0, width, height)
-        surroundPaint.color = if (darkSurroundings) 0xFF15171D.toInt() else 0xFFE9ECF2.toInt()
+        surroundPaint.color = if (darkSurroundings) 0xFF15171D.toInt() else 0xFFEDEDED.toInt()
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), surroundPaint)
         if (fitPending) applyFit()
         val sc = scale
@@ -469,6 +581,7 @@ class SketchView(context: Context) : View(context) {
         canvas.translate(offsetX, offsetY)
         canvas.scale(sc, sc)
         canvas.clipRect(0f, 0f, pageW, pageH)
+        drawGuides(canvas)
         val staticItems = if (live.isEmpty()) document.items else document.items.filter { it.id !in live }
         if (canvas.isHardwareAccelerated) {
             val n = node ?: RenderNode("elemente").also { node = it }
@@ -497,6 +610,11 @@ class SketchView(context: Context) : View(context) {
             }
         }
         drawLive(canvas)
+        if (config.padActive) {
+            // Schreibposition des Schreibfelds
+            caretPaint.strokeWidth = max(1.5f / sc, 0.6f)
+            canvas.drawRect(caretX - 0.8f, caretY - padLineHeight, caretX + 0.8f, caretY + 4f, caretPaint)
+        }
         canvas.restore()
 
         drawSelectionDecor(canvas)
@@ -506,6 +624,22 @@ class SketchView(context: Context) : View(context) {
             canvas.drawCircle(eraserX, eraserY, r, eraserFill)
             canvas.drawCircle(eraserX, eraserY, r, eraserPaint)
         }
+        drawLaser(canvas)
+    }
+
+    /** Schreibhilfe: Hilfslinien der aktuellen Zeile (Ober-, Mittel-, Grundlinie). */
+    private fun drawGuides(canvas: Canvas) {
+        if (!config.guides || guideRowTop.isNaN()) return
+        if (mode != Mode.DRAW && SystemClock.uptimeMillis() > guideUntil) return
+        val row = ROW_HEIGHT
+        guidePaint.strokeWidth = max(0.8f / scale, 0.4f)
+        guidePaint.pathEffect = null
+        canvas.drawLine(0f, guideRowTop + row, pageW, guideRowTop + row, guidePaint)
+        guidePaint.pathEffect = DashPathEffect(floatArrayOf(3f, 3f), 0f)
+        canvas.drawLine(0f, guideRowTop + row * 0.45f, pageW, guideRowTop + row * 0.45f, guidePaint)
+        canvas.drawLine(0f, guideRowTop, pageW, guideRowTop, guidePaint)
+        guidePaint.pathEffect = null
+        if (mode != Mode.DRAW) postInvalidateDelayed(200)
     }
 
     private fun drawLive(canvas: Canvas) {
@@ -513,18 +647,16 @@ class SketchView(context: Context) : View(context) {
             Mode.DRAW -> {
                 if (activePoints.size < 2) return
                 val n = activePoints.size / 2
-                val color = if (drawPen == PenType.TEXTMARKER) ItemRender.composite(drawColor, ItemRender.HIGHLIGHT_ALPHA) else drawColor
-                strokePaint.color = color
+                strokePaint.color = drawColor
                 if (drawPen == PenType.BLEISTIFT) strokePaint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
-                if (drawPen == PenType.FUELLER) {
-                    // Füller: Breite nach Druck, abschnittsweise
-                    for (i in 0 until n - 1) {
-                        strokePaint.strokeWidth = ItemRender.fuellerWidth(drawSize, (activePressures[i] + activePressures[i + 1]) / 2)
-                        canvas.drawLine(activePoints[2 * i], activePoints[2 * i + 1], activePoints[2 * i + 2], activePoints[2 * i + 3], strokePaint)
-                    }
-                    if (n == 1) {
-                        strokePaint.strokeWidth = ItemRender.fuellerWidth(drawSize, activePressures[0])
-                        canvas.drawPoint(activePoints[0], activePoints[1], strokePaint)
+                if (drawPen == PenType.FUELLER || drawPen == PenType.PINSEL) {
+                    // Breite nach Druck, abschnittsweise
+                    for (i in 0 until max(1, n - 1)) {
+                        val j = min(i + 1, n - 1)
+                        val p = (activePressures[i] + activePressures[j]) / 2
+                        strokePaint.strokeWidth = if (drawPen == PenType.FUELLER) ItemRender.fuellerWidth(drawSize, p)
+                        else ItemRender.pinselWidth(drawSize, p, 0.5f)
+                        canvas.drawLine(activePoints[2 * i], activePoints[2 * i + 1], activePoints[2 * j] + 0.01f, activePoints[2 * j + 1], strokePaint)
                     }
                     return
                 }
@@ -545,19 +677,42 @@ class SketchView(context: Context) : View(context) {
                 if (prev != null) drawItems(canvas, listOf(prev))
                 else if (activePoints.size >= 4) {
                     strokePaint.color = config.shapeColor; strokePaint.strokeWidth = config.shapeWidth
-                    val p = Path(); p.moveTo(activePoints[0], activePoints[1])
-                    for (i in 1 until activePoints.size / 2) p.lineTo(activePoints[2 * i], activePoints[2 * i + 1])
-                    canvas.drawPath(p, strokePaint)
+                    canvas.drawPath(pathOf(activePoints.toArray()), strokePaint)
                 }
             }
             else -> Unit
         }
     }
 
+    private fun drawLaser(canvas: Canvas) {
+        if (laserTrail.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        laserTrail.removeAll { now - it.t > LASER_FADE_MS }
+        if (laserTrail.isEmpty()) return
+        val c = config.laserColor
+        for (i in 1 until laserTrail.size) {
+            val a = laserTrail[i - 1]; val b = laserTrail[i]
+            val life = 1f - (now - b.t).toFloat() / LASER_FADE_MS
+            laserPaint.color = c
+            laserPaint.alpha = (200 * life).toInt().coerceIn(0, 255)
+            laserPaint.strokeWidth = 5f * density * (0.4f + 0.6f * life)
+            canvas.drawLine(a.x, a.y, b.x, b.y, laserPaint)
+        }
+        if (mode == Mode.LASER) {
+            val last = laserTrail.last()
+            fillPaint.color = c
+            fillPaint.alpha = 70
+            canvas.drawCircle(last.x, last.y, 14f * density, fillPaint)
+            fillPaint.alpha = 255
+            canvas.drawCircle(last.x, last.y, 6f * density, fillPaint)
+        }
+        postInvalidateOnAnimation()
+    }
+
     private fun drawLasso(canvas: Canvas) {
         val p = Path()
         if (config.selectMode == SelectMode.RECT) {
-            val r = lassoRect()
+            val r = rectOf(lasso.toArray())
             p.addRect(sx(r[0]), sy(r[1]), sx(r[2]), sy(r[3]), Path.Direction.CW)
         } else {
             p.moveTo(sx(lasso[0]), sy(lasso[1]))
@@ -577,7 +732,6 @@ class SketchView(context: Context) : View(context) {
             }
             canvas.drawPath(path, selPaint)
             val hs = boxHandles(q)
-            // Drehgriff
             canvas.drawLine(hs[8], hs[9], hs[16], hs[17], handleStroke)
             for (i in 0 until 9) {
                 val x = hs[2 * i]; val y = hs[2 * i + 1]
@@ -684,17 +838,15 @@ class SketchView(context: Context) : View(context) {
         return FloatArray(8) { if (it % 2 == 0) sx(c[it]) else sy(c[it]) }
     }
 
-    /** Griffe: 4 Ecken, 4 Kantenmitten, Drehgriff (Index 8) und Ansatzpunkt des Drehgriffs (Index 8 = oben Mitte). */
+    /** Griffe: 0–3 Ecken, 4 oben, 5 rechts, 6 unten, 7 links, 8 Drehgriff. */
     private fun boxHandles(q: FloatArray): FloatArray {
         fun mid(i: Int, j: Int) = floatArrayOf((q[2 * i] + q[2 * j]) / 2, (q[2 * i + 1] + q[2 * j + 1]) / 2)
         val top = mid(0, 1); val right = mid(1, 2); val bottom = mid(2, 3); val left = mid(3, 0)
-        // Drehgriff: 30 dp über der oberen Kante, senkrecht zur Kante
         val ex = q[2] - q[0]; val ey = q[3] - q[1]
         val el = max(1e-3f, hypot(ex, ey))
         val nx = ey / el; val ny = -ex / el
         val rot = floatArrayOf(top[0] + nx * 30f * density, top[1] + ny * 30f * density)
         return floatArrayOf(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]) + top + right + bottom + left + rot
-        // Indizes: 0–3 Ecken, 4 oben, 5 rechts, 6 unten, 7 links, 8 Drehgriff
     }
 
     private fun controlShape(): ShapeItem? {
@@ -707,7 +859,7 @@ class SketchView(context: Context) : View(context) {
     }
 
     private fun notifySelection() {
-        if (config.tool != Tool.SELECT || selected.isEmpty()) { listener?.onSelectionChanged(null); return }
+        if (selected.isEmpty() || config.tool != Tool.SELECT) { listener?.onSelectionChanged(null); return }
         val q = selectionQuad() ?: run { listener?.onSelectionChanged(null); return }
         val items = selectedItems()
         val shapes = items.filterIsInstance<ShapeItem>()
@@ -721,6 +873,7 @@ class SketchView(context: Context) : View(context) {
                 canFill = shapes.any { it.canFill },
                 canArrow = shapes.any { it.canArrow },
                 canAddPoint = items.size == 1 && shapes.size == 1 && (shapes[0].kind == ShapeKind.CURVE || shapes[0].kind == ShapeKind.POLYGON),
+                hasInk = items.any { it is InkItem && it.pen != PenType.TEXTMARKER },
             ),
         )
     }
@@ -739,11 +892,16 @@ class SketchView(context: Context) : View(context) {
     private fun stylusErases(e: MotionEvent, i: Int): Boolean =
         isStylus(e, i) && ((e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 || e.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER)
 
-    /** Entscheidet beim Aufsetzen von Stift/Finger, was passiert. */
+    /** Entscheidet beim Aufsetzen von Stift/Finger, was passiert. false = verschieben/zoomen. */
     private fun begin(e: MotionEvent, idx: Int): Boolean {
         val x = e.getX(idx); val y = e.getY(idx)
         activePointerId = e.getPointerId(idx)
         val stylus = isStylus(e, idx)
+        if (config.readMode) {
+            // Lesemodus: nichts verändern – nur der Laserpointer zeigt
+            if (config.tool == Tool.LASER && (stylus || !config.stylusOnly)) { grab(e); startLaser(x, y); return true }
+            return false
+        }
         if (stylusErases(e, idx)) { startErase(x, y, sideButton = true); grab(e); return true }
         if (!stylus && config.stylusOnly) return false
         grab(e)
@@ -752,6 +910,7 @@ class SketchView(context: Context) : View(context) {
             Tool.PEN, Tool.HIGHLIGHTER, Tool.SHAPES -> {
                 if (tryStartHandle(x, y)) return true
                 editShapeId = null
+                if (config.padActive && config.tool == Tool.PEN) { mode = Mode.CARET; return true }
                 if (config.tool == Tool.SHAPES) startShape(x, y) else startDraw(e, idx)
             }
             Tool.ERASER -> startErase(x, y, sideButton = false)
@@ -764,6 +923,7 @@ class SketchView(context: Context) : View(context) {
                 mode = Mode.LASSO
                 lasso.clear(); lasso.add(px(x)); lasso.add(py(y))
             }
+            Tool.LASER -> startLaser(x, y)
         }
         invalidate()
         return true
@@ -779,28 +939,30 @@ class SketchView(context: Context) : View(context) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!begin(e, 0)) {
-                    mode = Mode.NAVIGATE
-                    scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e)
+                    // Zoom-Sperre: Finger bewegen die Ansicht nicht
+                    mode = if (config.zoomLocked) Mode.IGNORE else Mode.NAVIGATE
+                    if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e) }
                 }
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = e.actionIndex
                 // Handfläche lag zuerst auf – der danach aufgesetzte S Pen arbeitet trotzdem
-                if (mode == Mode.NAVIGATE && isStylus(e, idx)) {
+                if ((mode == Mode.NAVIGATE || mode == Mode.IGNORE) && isStylus(e, idx)) {
                     if (begin(e, idx)) return true
                 }
                 // Zweiter Finger beim Fingerzeichnen → abbrechen, zoomen/verschieben
                 val activeIdx = e.findPointerIndex(activePointerId)
-                if (mode != Mode.NAVIGATE && mode != Mode.NONE && activeIdx >= 0 && !isStylus(e, activeIdx)) {
+                if (mode != Mode.NAVIGATE && mode != Mode.NONE && mode != Mode.IGNORE && activeIdx >= 0 && !isStylus(e, activeIdx)) {
                     cancelGesture()
-                    mode = Mode.NAVIGATE
+                    mode = if (config.zoomLocked) Mode.IGNORE else Mode.NAVIGATE
                 }
                 if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e) }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e); return true }
+                if (mode == Mode.IGNORE) return true
                 val i = e.findPointerIndex(activePointerId)
                 if (i < 0) return true
                 for (h in 0 until e.historySize) move(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalPressure(i, h))
@@ -809,7 +971,7 @@ class SketchView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
-                if (e.getPointerId(e.actionIndex) == activePointerId && mode != Mode.NAVIGATE) {
+                if (e.getPointerId(e.actionIndex) == activePointerId && mode != Mode.NAVIGATE && mode != Mode.IGNORE) {
                     val i = e.actionIndex
                     move(e.getX(i), e.getY(i), e.getPressure(i))
                     finish(e.getX(i), e.getY(i))
@@ -824,7 +986,7 @@ class SketchView(context: Context) : View(context) {
             MotionEvent.ACTION_UP -> {
                 if (mode == Mode.NAVIGATE) {
                     scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e)
-                } else if (mode != Mode.NONE) {
+                } else if (mode != Mode.NONE && mode != Mode.IGNORE) {
                     move(e.x, e.y, e.pressure)
                     finish(e.x, e.y)
                 }
@@ -890,6 +1052,7 @@ class SketchView(context: Context) : View(context) {
             }
             Mode.TRANSFORM -> updateTransform(x, y)
             Mode.HANDLE -> updateHandle(x, y)
+            Mode.LASER -> laserTrail += LaserPoint(x, y, SystemClock.uptimeMillis())
             else -> Unit
         }
     }
@@ -904,6 +1067,10 @@ class SketchView(context: Context) : View(context) {
             Mode.LASSO -> finishLasso(x, y)
             Mode.TRANSFORM -> finishTransform()
             Mode.HANDLE -> finishHandle()
+            Mode.CARET -> {
+                caretX = clampX(px(x)); caretY = clampY(py(y)); caretLineStart = caretX
+                invalidate()
+            }
             else -> Unit
         }
     }
@@ -911,12 +1078,23 @@ class SketchView(context: Context) : View(context) {
     private fun clampX(v: Float) = v.coerceIn(0f, pageW)
     private fun clampY(v: Float) = v.coerceIn(0f, pageH)
 
+    // --- Laserpointer ---------------------------------------------------------------------------
+
+    private fun startLaser(x: Float, y: Float) {
+        mode = Mode.LASER
+        laserTrail.clear()
+        laserTrail += LaserPoint(x, y, SystemClock.uptimeMillis())
+        invalidate()
+    }
+
     // --- Stift & Textmarker ------------------------------------------------------------------
 
     private fun startDraw(e: MotionEvent, idx: Int) {
         mode = Mode.DRAW
         if (config.tool == Tool.HIGHLIGHTER) {
-            drawPen = PenType.TEXTMARKER; drawColor = config.highlighterColor; drawSize = config.highlighterSize
+            drawPen = PenType.TEXTMARKER
+            drawColor = ItemRender.withAlpha(config.highlighterColor, config.highlighterAlpha)
+            drawSize = config.highlighterSize
         } else {
             drawPen = config.penType; drawColor = config.penColor; drawSize = config.penSize
         }
@@ -925,6 +1103,14 @@ class SketchView(context: Context) : View(context) {
         holdAnchorX = e.getX(idx); holdAnchorY = e.getY(idx)
         removeCallbacks(holdRunnable)
         postDelayed(holdRunnable, HOLD_MS)
+        // Schreibhilfe: neue Zeile? Dann die vorige automatisch begradigen
+        if (drawPen != PenType.TEXTMARKER) {
+            val y0 = activePoints[1]
+            guideRowTop = floor(y0 / ROW_HEIGHT) * ROW_HEIGHT
+            if (config.autoAlign && alignLineIds.isNotEmpty() && (y0 < alignBand[0] - ROW_HEIGHT * 0.6f || y0 > alignBand[1] + ROW_HEIGHT * 0.6f)) {
+                finishAutoAlignLine()
+            }
+        }
     }
 
     private fun addPoint(x: Float, y: Float, pressure: Float) {
@@ -943,24 +1129,78 @@ class SketchView(context: Context) : View(context) {
         val raw = activePoints.toArray()
         val rawP = activePressures.toArray()
         activePoints.clear(); activePressures.clear()
+        // Formen automatisch korrigieren (ohne Halten): nur deutliche, größere Formen
+        if (config.autoShape && drawPen != PenType.TEXTMARKER) {
+            val r = ShapeRecognizer.recognize(raw)
+            val bb = ItemRender.boundsOf(raw)
+            val diag = hypot(bb[2] - bb[0], bb[3] - bb[1])
+            if (r != null && r.kind != ShapeKind.CURVE && diag > 40f) {
+                val shape = ShapeItem(document.newId(), r.kind, r.pts, drawColor, strokeWidthFor(), arrowEnd = r.arrowEnd)
+                document.items.add(shape)
+                editShapeId = shape.id
+                edited()
+                return
+            }
+        }
         val keep = StrokeGeometry.thinIndices(raw, 0.8f / scale)
         val thinned = FloatArray(keep.size * 2) { raw[keep[it / 2] * 2 + it % 2] }
         val thinnedP = FloatArray(keep.size) { rawP[keep[it]] }
         val (pts, pr) = if (keep.size == 1) {
             floatArrayOf(thinned[0], thinned[1], thinned[0] + 0.0625f, thinned[1]) to floatArrayOf(thinnedP[0], thinnedP[0])
         } else StrokeGeometry.smooth(thinned, thinnedP)
-        val item = InkItem(document.newId(), drawPen, drawColor, drawSize, pts, if (drawPen == PenType.FUELLER) pr else null)
+        val usesPressure = drawPen == PenType.FUELLER || drawPen == PenType.PINSEL
+        val item = InkItem(document.newId(), drawPen, drawColor, drawSize, pts, if (usesPressure) pr else null)
         document.items.add(item)
+        guideUntil = SystemClock.uptimeMillis() + 1500
+        if (config.autoAlign && drawPen != PenType.TEXTMARKER) {
+            val bb = ItemRender.boundsOf(pts)
+            if (alignLineIds.isEmpty()) { alignBand[0] = bb[1]; alignBand[1] = bb[3] }
+            else { alignBand[0] = min(alignBand[0], bb[1]); alignBand[1] = max(alignBand[1], bb[3]) }
+            alignLineIds += item.id
+        }
         edited()
+    }
+
+    private fun strokeWidthFor() = if (drawPen == PenType.FUELLER || drawPen == PenType.PINSEL) drawSize * 0.85f else drawSize
+
+    /** Schreibhilfe: die zuletzt geschriebene Zeile begradigen (wenn eine neue Zeile beginnt). */
+    private fun finishAutoAlignLine() {
+        if (alignLineIds.isEmpty()) return
+        val ids = alignLineIds.toSet()
+        alignLineIds.clear()
+        val ink = document.items.filter { it.id in ids }.filterIsInstance<InkItem>()
+        if (ink.size < 2) return
+        val result = HandwritingCleanup.straighten(ink)
+        if (result.isNotEmpty()) replaceItems(result)
     }
 
     /** Stift wurde am Ende des Strichs gehalten: Form erkennen. */
     private fun onHold() {
         if (mode != Mode.DRAW || activePoints.size < 4) return
-        val r = ShapeRecognizer.recognize(activePoints.toArray()) ?: return
+        val raw = activePoints.toArray()
+        // „V“ an das Ende einer Linie/Kurve gezeichnet → Pfeilspitze an dieser Linie
+        if (drawPen != PenType.TEXTMARKER) ShapeRecognizer.vee(raw)?.let { v ->
+            val reach = max(10f, v.size * 0.8f)
+            for (i in document.items.indices.reversed()) {
+                val s = document.items[i] as? ShapeItem ?: continue
+                if (!s.canArrow) continue
+                val n = s.pts.size / 2
+                val atEnd = hypot(s.pts[2 * n - 2] - v.tipX, s.pts[2 * n - 1] - v.tipY) < reach
+                val atStart = hypot(s.pts[0] - v.tipX, s.pts[1] - v.tipY) < reach
+                if (atEnd || atStart) {
+                    document.items[i] = if (atEnd) s.copy(arrowEnd = true) else s.copy(arrowStart = true)
+                    activePoints.clear(); activePressures.clear()
+                    mode = Mode.IGNORE
+                    performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    editShapeId = s.id
+                    edited()
+                    return
+                }
+            }
+        }
+        val r = ShapeRecognizer.recognize(raw) ?: return
         if (drawPen == PenType.TEXTMARKER && r.kind != ShapeKind.LINE) return
-        val width = if (drawPen == PenType.FUELLER) ItemRender.fuellerWidth(drawSize, 0.6f) else drawSize
-        holdShape = ShapeItem(document.newId(), r.kind, r.pts, drawColor, width)
+        holdShape = ShapeItem(document.newId(), r.kind, r.pts, drawColor, strokeWidthFor(), arrowEnd = r.arrowEnd)
         mode = Mode.HOLD
         performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         invalidate()
@@ -1014,7 +1254,6 @@ class SketchView(context: Context) : View(context) {
             }
             else -> Unit
         }
-        // Rahmenformen: fast quadratisch → quadratisch
         var w = x1 - x0; var h = y1 - y0
         if (abs(w) < 2f && abs(h) < 2f) return null
         if (abs(abs(w) - abs(h)) < 0.06f * max(abs(w), abs(h)) && st != ShapeTool.AXES) {
@@ -1061,7 +1300,8 @@ class SketchView(context: Context) : View(context) {
     private fun tryStartHandle(x: Float, y: Float): Boolean {
         val s = controlShape() ?: return false
         val h = ItemRender.handles(s)
-        var best = -1; var bd = handleTouch
+        // Mit Stift/Formen nur ganz nah am Punkt greifen – sonst würde z. B. eine Pfeilspitze am Linienende den Punkt verschieben
+        var best = -1; var bd = if (config.tool == Tool.SELECT) handleTouch else 11f * density
         for (i in 0 until h.size / 2) {
             val d = hypot(sx(h[2 * i]) - x, sy(h[2 * i + 1]) - y)
             if (d < bd) { bd = d; best = i }
@@ -1159,7 +1399,6 @@ class SketchView(context: Context) : View(context) {
                 Affine.rotate(ang, mx, my)
             }
             TKind.SCALE -> {
-                // Anker = gegenüberliegende Ecke/Kante
                 val ax = when (tHandle) { 0, 3, 7 -> b[2]; 1, 2, 5 -> b[0]; else -> (b[0] + b[2]) / 2 }
                 val ay = when (tHandle) { 0, 1, 4 -> b[3]; 2, 3, 6 -> b[1]; else -> (b[1] + b[3]) / 2 }
                 val hx = when (tHandle) { 0, 3, 7 -> b[0]; 1, 2, 5 -> b[2]; else -> ax }
@@ -1170,6 +1409,7 @@ class SketchView(context: Context) : View(context) {
                     val s = (((cx - ax) * dx + (cy - ay) * dy) / max(1e-3f, dx * dx + dy * dy)).coerceAtLeast(0.05f)
                     Affine.scale(s, s, ax, ay)
                 } else {
+                    // Kantenmitten: Breite und Höhe unabhängig
                     val sxv = if (tHandle == 5 || tHandle == 7) ((cx - ax) / (hx - ax)).coerceAtLeast(0.05f) else 1f
                     val syv = if (tHandle == 4 || tHandle == 6) ((cy - ay) / (hy - ay)).coerceAtLeast(0.05f) else 1f
                     Affine.scale(sxv, syv, ax, ay)
@@ -1193,9 +1433,11 @@ class SketchView(context: Context) : View(context) {
         edited()
     }
 
-    private fun lassoRect(): FloatArray {
-        val n = lasso.size / 2
-        val x0 = lasso[0]; val y0 = lasso[1]; val x1 = lasso[2 * n - 2]; val y1 = lasso[2 * n - 1]
+    /** Rechteck aus erstem und letztem Punkt des Lassos. */
+    private fun rectOf(pts: FloatArray): FloatArray {
+        val n = pts.size / 2
+        if (n == 0) return floatArrayOf(0f, 0f, 0f, 0f)
+        val x0 = pts[0]; val y0 = pts[1]; val x1 = pts[2 * n - 2]; val y1 = pts[2 * n - 1]
         return floatArrayOf(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
     }
 
@@ -1203,17 +1445,21 @@ class SketchView(context: Context) : View(context) {
         val pts = lasso.toArray()
         lasso.clear()
         selected.clear()
-        val bb = ItemRender.boundsOf(pts)
+        if (pts.size < 2) { notifySelection(); invalidate(); return }
+        // Rechteck aus den Punkten berechnen (nicht aus dem bereits geleerten Lasso – das führte zum Absturz)
+        val rect = if (config.selectMode == SelectMode.RECT) rectOf(pts) else null
+        val bb = rect ?: ItemRender.boundsOf(pts)
         val tiny = hypot(bb[2] - bb[0], bb[3] - bb[1]) * scale < 10f * density
         if (tiny) {
             // Tippen: oberstes Element unter dem Stift
             val r = 8f * density / scale
-            val hit = document.items.lastOrNull { ItemRender.hitTest(it, rendered(it).strokes, px(x), py(y), r) }
+            val hit = document.items.lastOrNull { ItemRender.hitTest(it, ItemRender.strokes(it), px(x), py(y), r) }
             if (hit != null) selected += hit.id
         } else {
-            val poly = if (config.selectMode == SelectMode.RECT) lassoRect().let { floatArrayOf(it[0], it[1], it[2], it[1], it[2], it[3], it[0], it[3]) } else pts
+            val poly = rect?.let { floatArrayOf(it[0], it[1], it[2], it[1], it[2], it[3], it[0], it[3]) } ?: pts
             for (item in document.items) {
-                val s = ItemRender.samples(rendered(item).strokes)
+                val s = ItemRender.samples(ItemRender.strokes(item))
+                if (s.isEmpty()) continue
                 var inside = 0
                 for (i in 0 until s.size / 2) if (ItemRender.pointInPolygon(poly, s[2 * i], s[2 * i + 1])) inside++
                 if (inside > 0 && inside >= 0.6f * (s.size / 2)) selected += item.id
@@ -1233,17 +1479,22 @@ class SketchView(context: Context) : View(context) {
         eraseAt(x, y)
     }
 
+    /** Darf der Radierer dieses Element entfernen? Text nie, Formen nur wenn eingeschaltet. */
+    private fun erasable(item: Item): Boolean = when (item) {
+        is TextItem -> false
+        is ShapeItem -> config.eraseShapes
+        is InkItem -> !(config.eraseHighlighterOnly && !eraseAll) || item.pen == PenType.TEXTMARKER
+    }
+
     private fun eraseAt(x: Float, y: Float) {
         eraserX = x; eraserY = y
         val ex = px(x); val ey = py(y)
         val r = eraserRadiusPx() / scale
         val area = config.eraserMode == EraserMode.AREA
-        val onlyHl = config.eraseHighlighterOnly && !eraseAll
         var i = 0
         while (i < document.items.size) {
             val item = document.items[i]
-            if (onlyHl && !(item is InkItem && item.pen == PenType.TEXTMARKER)) { i++; continue }
-            if (!ItemRender.hitTest(item, rendered(item).strokes, ex, ey, r)) { i++; continue }
+            if (!erasable(item) || !ItemRender.hitTest(item, ItemRender.strokes(item), ex, ey, r)) { i++; continue }
             erasedSomething = true
             if (area && item is InkItem) {
                 // Bereichs-Radierer: nur die berührten Punkte entfernen, Rest bleibt als Teilstriche
@@ -1294,5 +1545,8 @@ class SketchView(context: Context) : View(context) {
     companion object {
         /** So lange muss der Stift am Ende ruhig gehalten werden („Zeichnen und halten“). */
         const val HOLD_MS = 550L
+        /** Zeilenhöhe der Schreibhilfe (zwei Kästchen). */
+        const val ROW_HEIGHT = 36f
+        const val LASER_FADE_MS = 600L
     }
 }
