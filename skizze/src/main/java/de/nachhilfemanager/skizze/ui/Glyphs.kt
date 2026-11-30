@@ -362,3 +362,23 @@ fun DrawScope.gearGlyph(c: Color) {
     drawPath(p, c, style = st)
     drawCircle(c, 3f, Offset(12f, 12f), style = st)
 }
+
+/** Lineal (schräg, mit Skala). */
+fun DrawScope.rulerGlyph(c: Color) {
+    val st = Stroke(SW, join = StrokeJoin.Round)
+    drawPath(poly(2.5f, 15.5f, 15.5f, 2.5f, 21.5f, 8.5f, 8.5f, 21.5f), c, style = st)
+    for (k in 1..5) {
+        val t = k / 6f
+        val x = 2.5f + 13f * t; val y = 15.5f - 13f * t
+        val len = if (k % 2 == 0) 3.2f else 2f
+        drawLine(c, Offset(x, y), Offset(x + len * 0.707f, y + len * 0.707f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+    }
+}
+
+/** Geodreieck. */
+fun DrawScope.setSquareGlyph(c: Color) {
+    val st = Stroke(SW, join = StrokeJoin.Round)
+    drawPath(poly(2.5f, 19f, 12f, 4.5f, 21.5f, 19f), c, style = st)
+    drawArc(c, 180f, 180f, false, Offset(8f, 15f), Size(8f, 8f), style = Stroke(1.3f))
+    drawLine(c, Offset(12f, 19f), Offset(12f, 12f), strokeWidth = 1.2f)
+}

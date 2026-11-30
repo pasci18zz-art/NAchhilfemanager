@@ -19,6 +19,7 @@ import de.nachhilfemanager.skizze.model.PageStyle
 import de.nachhilfemanager.skizze.model.PenType
 import de.nachhilfemanager.skizze.model.SketchDocument
 import de.nachhilfemanager.skizze.ui.EraserMode
+import de.nachhilfemanager.skizze.ui.RulerKind
 import de.nachhilfemanager.skizze.ui.SelectMode
 import de.nachhilfemanager.skizze.ui.SelectionInfo
 import de.nachhilfemanager.skizze.ui.ShapeTool
@@ -339,6 +340,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun setFastInk(v: Boolean) = update(config.copy(fastInk = v))
     fun setHoverPreview(v: Boolean) = update(config.copy(hoverPreview = v))
     fun setPenPopup(v: Boolean) = update(config.copy(penPopup = v))
+    fun setRuler(k: RulerKind) = update(config.copy(ruler = k))
 
     /** Pipette: das nächste Antippen auf der Seite übernimmt die Farbe für das aktive Werkzeug. */
     fun startColorPick() = update(config.copy(pickColor = true, readMode = false))

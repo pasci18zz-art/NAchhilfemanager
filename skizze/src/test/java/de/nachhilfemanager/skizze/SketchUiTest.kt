@@ -179,6 +179,7 @@ class SketchUiTest {
             vm.setHighlighterStraight(false); vm.cancelColorPick(); vm.changeToolbarBottom(false)
             vm.selectPageColor(SketchViewModel.PAPER_COLORS[0])
             vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.GRID)
+            vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.NONE)
             vm.selectTool(Tool.PEN)
         }
         settle(1)
@@ -799,6 +800,43 @@ class SketchUiTest {
             settle(6)
             compose.onNodeWithTag("stiftPopup").assertDoesNotExist()
             scenario.step { vm.setPenPopup(true) }
+        }
+    }
+
+    @Test
+    fun rulerSnapsStrokesAndRotatesWithTwoFingers() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.RULER) }
+            val r = view.ruler
+            assertEquals(0f, r.angle, 0.001f)
+            // Wackeliger Strich knapp über der oberen Kante → liegt genau auf einer Geraden an der Kante
+            val edgeY = r.cy - de.nachhilfemanager.skizze.ui.Ruler.RULER_W / 2
+            scenario.step { pen(view, wobblyLine(r.cx - 200f, edgeY - 6f, r.cx + 200f, edgeY - 2f)) }
+            val ink = vm.document.items.single() as InkItem
+            val ys = (0 until ink.pointCount).map { ink.y(it) }
+            assertTrue("gerade an der Kante: ${ys.min()}..${ys.max()}", ys.max() - ys.min() < 0.05f)
+            assertTrue("außen an der Kante", ys.first() < edgeY && ys.first() > edgeY - 3f)
+            // Zwei Finger auf dem Lineal drehen es (ca. 28° → rastet bei 30° ein)
+            val (ax, ay) = view.pageToScreen(r.cx - 100f, r.cy)
+            val (bx, by) = view.pageToScreen(r.cx + 100f, r.cy)
+            val mx = (ax + bx) / 2; val my = (ay + by) / 2; val half = (bx - ax) / 2
+            val down = SystemClock.uptimeMillis()
+            scenario.step {
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN, down, listOf(ax to ay), listOf(0)))
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_POINTER_DOWN, down, listOf(ax to ay, bx to by), listOf(0, 1), 1))
+                for (k in 1..14) {
+                    val a = Math.toRadians(2.0 * k)
+                    val c = cos(a).toFloat(); val sn = sin(a).toFloat()
+                    view.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, down, listOf((mx - half * c) to (my - half * sn), (mx + half * c) to (my + half * sn)), listOf(0, 1)))
+                }
+            }
+            assertEquals(30, r.degrees())
+            scenario.step { vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.SET_SQUARE) }
+            compose.onRoot().captureRoboImage("build/screens/30_geodreieck.png")
+            scenario.step { vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.RULER) }
+            compose.onRoot().captureRoboImage("build/screens/31_lineal.png")
+            scenario.step { vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.NONE) }
         }
     }
 

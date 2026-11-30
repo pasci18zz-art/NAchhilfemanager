@@ -993,6 +993,21 @@ private fun CustomSwatch(color: Int, selected: Boolean, onClick: () -> Unit, onL
     }
 }
 
+/** Lineal und Geodreieck ein- und ausschalten. */
+@Composable
+fun RulerPanel(vm: SketchViewModel, onDone: () -> Unit) {
+    PanelCard(340.dp, Modifier.testTag("menue_lineal")) {
+        Text("Lineal und Geodreieck", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
+        Segmented(RulerKind.entries.map { it.label }, vm.config.ruler.ordinal) { vm.setRuler(RulerKind.entries[it]); onDone() }
+        Text(
+            "Ein Finger verschiebt, zwei Finger drehen – bei 0°, 15°, 30° … rastet es ein. Setzt du den Stift an einer " +
+                "Kante an, läuft der Strich genau an ihr entlang. Lineal: 30 cm mit mm-Skala, Geodreieck: 16 cm mit Winkelskala.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
 /** Kleine Farbreihe für die Auswahl-Aktionsleiste. */
 @Composable
 fun ColorRow(colors: List<Int>, onColor: (Int) -> Unit) {

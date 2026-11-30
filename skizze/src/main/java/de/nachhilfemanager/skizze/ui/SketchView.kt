@@ -91,6 +91,13 @@ class SketchView(context: Context) : View(context) {
     var config = ToolConfig()
         set(value) {
             val toolChanged = value.tool != field.tool
+            if (value.ruler != field.ruler) {
+                if (field.ruler == RulerKind.NONE && width > 0) {
+                    // Gerät mitten in die sichtbare Seite legen, gerade ausgerichtet
+                    ruler.cx = clampX(px(width / 2f)); ruler.cy = clampY(py(height / 2f)); ruler.angle = 0f
+                }
+                ruler.kind = value.ruler
+            }
             val old = field
             field = value
             if (toolChanged) {
@@ -194,7 +201,18 @@ class SketchView(context: Context) : View(context) {
     private val caretPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
 
     // Eingabe
-    private enum class Mode { NONE, DRAW, HOLD, SHAPE, ERASE, LASSO, TRANSFORM, HANDLE, NAVIGATE, LASER, CARET, PICK, BUTTON, IGNORE }
+    private enum class Mode { NONE, DRAW, HOLD, SHAPE, ERASE, LASSO, TRANSFORM, HANDLE, NAVIGATE, LASER, CARET, PICK, BUTTON, RULER, IGNORE }
+
+    /** Lineal/Geodreieck (Lage in Seiteneinheiten). */
+    val ruler = Ruler()
+    /** Kante, an der der aktuelle Strich entlangläuft. */
+    private var rulerEdge: Ruler.Edge? = null
+    private var rulerCount = 0
+    private var rulerFx = 0f
+    private var rulerFy = 0f
+    private var rulerTurn = 0f
+    private var rulerRawAngle = 0f
+    private var rulerSnapped = false
     private var mode = Mode.NONE
     private var activePointerId = -1
     private var drawPen = PenType.STIFT
@@ -673,6 +691,7 @@ class SketchView(context: Context) : View(context) {
         }
         canvas.restore()
 
+        ruler.draw(canvas, ::sx, ::sy, scale, density, darkSurroundings, mode == Mode.RULER)
         drawSelectionDecor(canvas)
         if (mode == Mode.LASSO && lasso.size >= 4) drawLasso(canvas)
         if (mode == Mode.ERASE && eraserX >= 0) {
@@ -1244,6 +1263,10 @@ class SketchView(context: Context) : View(context) {
                 stopFling()
                 predictor?.record(e)
                 if (showAddPage && addPageRect().contains(e.x, e.y)) { mode = Mode.BUTTON; return true }
+                // Finger auf Lineal/Geodreieck: verschieben (1 Finger), drehen (2 Finger)
+                if (ruler.kind != RulerKind.NONE && !isStylus(e, 0) && ruler.contains(px(e.x), py(e.y))) {
+                    mode = Mode.RULER; rulerGesture(e); return true
+                }
                 if (!begin(e, 0)) {
                     mode = Mode.NAVIGATE
                     gestureDetector.onTouchEvent(e)
@@ -1253,8 +1276,9 @@ class SketchView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = e.actionIndex
+                if (mode == Mode.RULER && !isStylus(e, idx)) { rulerGesture(e); return true }
                 // Handfläche lag zuerst auf – der danach aufgesetzte S Pen arbeitet trotzdem
-                if (mode == Mode.NAVIGATE && isStylus(e, idx)) {
+                if ((mode == Mode.NAVIGATE || mode == Mode.RULER) && isStylus(e, idx)) {
                     if (begin(e, idx)) return true
                 }
                 // Zweiter Finger beim Fingerzeichnen → abbrechen, zoomen/verschieben
@@ -1270,6 +1294,7 @@ class SketchView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (mode == Mode.NAVIGATE) { navigate(e); return true }
+                if (mode == Mode.RULER) { rulerGesture(e); return true }
                 if (mode == Mode.IGNORE || mode == Mode.BUTTON || mode == Mode.PICK) return true
                 val i = e.findPointerIndex(activePointerId)
                 if (i < 0) return true
@@ -1280,7 +1305,9 @@ class SketchView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
-                if (mode == Mode.NAVIGATE) {
+                if (mode == Mode.RULER) {
+                    rulerGesture(e)
+                } else if (mode == Mode.NAVIGATE) {
                     navigate(e)
                 } else if (e.getPointerId(e.actionIndex) == activePointerId && mode != Mode.IGNORE) {
                     val i = e.actionIndex
@@ -1323,6 +1350,40 @@ class SketchView(context: Context) : View(context) {
     }
 
     // --- Verschieben, Zoomen, Nachlauf ---------------------------------------------------------
+
+    /** Lineal/Geodreieck mit den Fingern verschieben und drehen (rastet bei 15°-Schritten ein). */
+    private fun rulerGesture(e: MotionEvent) {
+        val m = measure(e)
+        val count = m[3].toInt()
+        val skip = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP || e.actionMasked == MotionEvent.ACTION_UP) e.actionIndex else -1
+        val idx = (0 until e.pointerCount).filter { it != skip }
+        val turn = if (idx.size >= 2) Ruler.angleOf(e.getX(idx[0]), e.getY(idx[0]), e.getX(idx[1]), e.getY(idx[1])) else 0f
+        if (e.actionMasked != MotionEvent.ACTION_MOVE || count != rulerCount) {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) rulerRawAngle = ruler.angle
+            rulerCount = count; rulerFx = m[0]; rulerFy = m[1]; rulerTurn = turn
+            invalidate()
+            return
+        }
+        ruler.cx += (m[0] - rulerFx) / scale
+        ruler.cy += (m[1] - rulerFy) / scale
+        if (count >= 2) {
+            var d = turn - rulerTurn
+            if (d > Math.PI) d -= (2 * Math.PI).toFloat()
+            if (d < -Math.PI) d += (2 * Math.PI).toFloat()
+            // Um den Schwerpunkt der Finger drehen
+            val fx = px(m[0]); val fy = py(m[1])
+            val c = kotlin.math.cos(d); val s = kotlin.math.sin(d)
+            val dx = ruler.cx - fx; val dy = ruler.cy - fy
+            ruler.cx = fx + c * dx - s * dy; ruler.cy = fy + s * dx + c * dy
+            rulerRawAngle += d
+            ruler.angle = rulerRawAngle
+            val snapped = ruler.snapAngle()
+            if (snapped && !rulerSnapped) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            rulerSnapped = snapped
+        }
+        rulerFx = m[0]; rulerFy = m[1]; rulerTurn = turn
+        invalidate()
+    }
 
     private fun stopFling() {
         removeCallbacks(flingRunnable)
@@ -1610,6 +1671,8 @@ class SketchView(context: Context) : View(context) {
             drawPen = config.penType; drawColor = config.penColor; drawSize = config.penSize
         }
         activePoints.clear(); activePressures.clear()
+        // Am Lineal/Geodreieck: Strich läuft an der nächsten Kante entlang
+        rulerEdge = if (ruler.kind != RulerKind.NONE) ruler.snapEdge(clampX(px(e.getX(idx))), clampY(py(e.getY(idx))), 24f * density / scale) else null
         addPoint(e.getX(idx), e.getY(idx), e.getPressure(idx))
         removeCallbacks(clearWet)
         wetStroke = wetAllowed() && !(drawPen == PenType.TEXTMARKER && config.highlighterStraight)
@@ -1635,7 +1698,11 @@ class SketchView(context: Context) : View(context) {
     }
 
     private fun addPoint(x: Float, y: Float, pressure: Float) {
-        val px = clampX(px(x)); val py = clampY(py(y))
+        var px = clampX(px(x)); var py = clampY(py(y))
+        rulerEdge?.let { edge ->
+            val (rx, ry) = ruler.snapPoint(edge, px, py, drawSize / 2f + 0.6f)
+            px = clampX(rx); py = clampY(ry)
+        }
         val n = activePoints.size / 2
         if (n > 0) {
             val lx = activePoints[(n - 1) * 2]; val ly = activePoints[(n - 1) * 2 + 1]
@@ -1651,6 +1718,7 @@ class SketchView(context: Context) : View(context) {
         val rawP = activePressures.toArray()
         activePoints.clear(); activePressures.clear()
         if (wetStroke) { wetStroke = false; postDelayed(clearWet, WET_CLEAR_MS) }
+        rulerEdge = null
         // Textmarker „Gerade Linien“: von Anfang bis Ende, fast waagerecht → ganz waagerecht
         if (drawPen == PenType.TEXTMARKER && config.highlighterStraight && raw.size >= 4) {
             val (ex, ey) = straightEnd(raw)
@@ -1730,6 +1798,7 @@ class SketchView(context: Context) : View(context) {
     private fun onHold() {
         if (mode != Mode.DRAW || activePoints.size < 4) return
         if (drawPen == PenType.TEXTMARKER && config.highlighterStraight) return
+        if (rulerEdge != null) return // am Lineal ist der Strich schon gerade
         flushWet()
         val raw = activePoints.toArray()
         // „V“ an das Ende einer Linie/Kurve gezeichnet → Pfeilspitze an dieser Linie

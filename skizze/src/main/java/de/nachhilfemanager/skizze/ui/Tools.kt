@@ -68,6 +68,8 @@ data class ToolConfig(
     val hoverPreview: Boolean = true,
     /** Stifttaste drücken, während der S Pen über der Seite schwebt → Stift-Pop-up. */
     val penPopup: Boolean = true,
+    /** Lineal oder Geodreieck auf der Seite. */
+    val ruler: RulerKind = RulerKind.NONE,
 )
 
 /** Was ausgewählt ist – für die Aktionsleiste über der Auswahl. Koordinaten in px der Zeichenfläche. */

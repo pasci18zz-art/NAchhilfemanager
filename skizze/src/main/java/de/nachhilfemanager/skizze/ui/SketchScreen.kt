@@ -144,7 +144,7 @@ interface SketchActions {
 enum class ExportDialog { NONE, NOTES_HINT, NOTES_FALLBACK }
 
 /** Was in einem Werkzeug-Pop-up angezeigt wird. */
-private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS }
+private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER }
 
 @Composable
 fun SketchScreen(
@@ -234,6 +234,7 @@ fun SketchScreen(
                 onEditPreset = { i -> presetIndex = i; openPanel = if (openPanel == Panel.PRESET && presetIndex == i) null else Panel.PRESET },
                 onEditSlot = { i -> slotIndex = i; openPanel = if (openPanel == Panel.COLORS && slotIndex == i) null else Panel.COLORS },
                 onColorMenu = { slotIndex = null; openPanel = if (openPanel == Panel.COLORS && slotIndex == null) null else Panel.COLORS },
+                onRuler = { openPanel = if (openPanel == Panel.RULER) null else Panel.RULER },
                 onExitFullscreen = { fullscreen = false },
                 modifier = m,
             )
@@ -379,6 +380,7 @@ fun SketchScreen(
                 Panel.LASER -> 300.dp
                 Panel.PRESET -> 320.dp
                 Panel.COLORS -> 392.dp
+                Panel.RULER -> 340.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
@@ -420,6 +422,7 @@ fun SketchScreen(
                             Panel.LASER -> LaserPanel(vm)
                             Panel.PRESET -> PresetPanel(vm, presetIndex)
                             Panel.COLORS -> ColorsPanel(vm, slotIndex, onPick = ::startPick)
+                            Panel.RULER -> RulerPanel(vm) { openPanel = null }
                             Panel.PAGE -> PagePanel(
                                 vm,
                                 onFormat = { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) },
@@ -694,6 +697,7 @@ private fun ToolRow(
     onEditPreset: (Int) -> Unit,
     onEditSlot: (Int) -> Unit,
     onColorMenu: () -> Unit,
+    onRuler: () -> Unit,
     onExitFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -793,6 +797,10 @@ private fun ToolRow(
             BarIcon("Schrift-Assistent", active = openPanel == Panel.ASSIST, modifier = anchorMod(Panel.ASSIST), onClick = onAssist) {
                 assistGlyph(Color(0xFFD7F1F3), Color(0xFF1C9AA6))
             }
+            BarIcon(
+                "Lineal", active = c.ruler != RulerKind.NONE || openPanel == Panel.RULER, modifier = anchorMod(Panel.RULER),
+                onClick = onRuler,
+            ) { if (c.ruler == RulerKind.SET_SQUARE) setSquareGlyph(ic) else rulerGlyph(ic) }
             BarIcon("Schreibfeld", active = c.padActive, onClick = { vm.setPadActive(!c.padActive) }) { padGlyph(ic) }
             ToolButton(Tool.LASER, "Laserpointer", c.tool == Tool.LASER, openPanel == Panel.LASER, { onTool(Tool.LASER) }, { onLongTool(Tool.LASER) }, anchorMod(Panel.LASER)) {
                 laserGlyph(Color(c.laserColor), ic)
