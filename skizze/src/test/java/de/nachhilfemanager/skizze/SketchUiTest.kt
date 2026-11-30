@@ -785,6 +785,7 @@ class SketchUiTest {
             }
             settle(6)
             compose.onNodeWithTag("stiftPopup").assertExists()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500)); settle(10)
             compose.onRoot().captureRoboImage("build/screens/29_stift_popup.png")
             compose.onNodeWithContentDescription("Stift Bleistift").performClick(); settle(6)
             assertEquals(PenType.BLEISTIFT, vm.config.penType)

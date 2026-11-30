@@ -177,7 +177,6 @@ fun SketchScreen(
     var penPopupAt by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var lastPenPopupAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var canvasOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    var penPopupSize by remember { mutableStateOf(IntSize.Zero) }
     var slotIndex by remember { mutableStateOf<Int?>(null) }
     var confirmRemovePage by remember { mutableStateOf(false) }
     var lastPanel by remember { mutableStateOf<Panel?>(null) }
@@ -439,31 +438,18 @@ fun SketchScreen(
         }
         run {
             val at = penPopupAt ?: lastPenPopupAt
-            val gap = with(density) { 24.dp.toPx() }
-            val margin = with(density) { 12.dp.toPx() }
-            val w = penPopupSize.width.toFloat(); val h = penPopupSize.height.toFloat()
-            val x = (at.x - w / 2f).coerceIn(margin, (rootSize.width - w - margin).coerceAtLeast(margin))
-            val above = at.y - gap - h
-            val y = if (above > topBarsBottom + margin) above else (at.y + gap).coerceAtMost((rootSize.height - h - margin).coerceAtLeast(margin))
-            val origin = TransformOrigin(if (w > 0) ((at.x - x) / w).coerceIn(0f, 1f) else 0.5f, if (above > topBarsBottom + margin) 1f else 0f)
-            Box(
-                Modifier
-                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                    .onSizeChanged { penPopupSize = it },
-            ) {
-                AnimatedVisibility(
-                    visible = penPopupAt != null,
-                    enter = fadeIn(tween(140)) + scaleIn(tween(ONE_UI_MEDIUM, easing = OneUiEasing), initialScale = 0.7f, transformOrigin = origin),
-                    exit = fadeOut(tween(120)) + scaleOut(tween(ONE_UI_SHORT, easing = OneUiEasing), targetScale = 0.85f, transformOrigin = origin),
-                ) {
-                    PenPopup(
-                        vm,
-                        onClose = { penPopupAt = null },
-                        onPenSettings = { penPopupAt = null; if (vm.config.tool != Tool.PEN) vm.selectTool(Tool.PEN); openPanel = Panel.PEN },
-                        onMoreColors = { penPopupAt = null; slotIndex = null; openPanel = Panel.COLORS },
-                    )
-                }
-            }
+            // Mittelpunkt an der Stiftspitze, so verschoben, dass die runde Scheibe ganz sichtbar ist
+            val rad = with(density) { PEN_MENU_RADIUS.toPx() + 8.dp.toPx() }
+            val cx = at.x.coerceIn(rad, (rootSize.width - rad).coerceAtLeast(rad))
+            val cy = at.y.coerceIn(topBarsBottom + rad, (rootSize.height - rad).coerceAtLeast(topBarsBottom + rad))
+            RadialPenMenu(
+                vm,
+                visible = penPopupAt != null,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+                onClose = { penPopupAt = null },
+                onPenSettings = { penPopupAt = null; if (vm.config.tool != Tool.PEN) vm.selectTool(Tool.PEN); openPanel = Panel.PEN },
+                onMoreColors = { penPopupAt = null; slotIndex = null; openPanel = Panel.COLORS },
+            )
         }
 
         // --- Einstellungen (One UI: neue Seite schiebt sich von rechts herein) ---

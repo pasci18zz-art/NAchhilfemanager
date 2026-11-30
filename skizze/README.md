@@ -23,7 +23,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.6.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.6.1.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -97,10 +97,18 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
 
 ## Stift-Pop-up
 
-S Pen über der Seite schweben lassen und die **Stifttaste kurz drücken**: An der Stiftspitze erscheint ein
-Pop-up mit den Werkzeugen, den fünf Stiftarten, den vier festen Farben plus „Mehr Farben“, den drei Stärken,
-Rückgängig/Wiederholen und „Stift-Einstellungen“. Antippen daneben schließt es. Taste gedrückt halten und
-schreiben radiert weiterhin. Abschaltbar in den Einstellungen.
+S Pen über der Seite schweben lassen und die **Stifttaste kurz drücken**: An der Stiftspitze öffnet sich
+ein **rundes Menü**. Die Scheibe wächst federnd auf, die Knöpfe fliegen nacheinander aus der Mitte heraus,
+beim Antippen geben sie spürbar nach (mit kurzer Vibration).
+
+- **Mitte:** Farbtupfer des aktuellen Stifts – öffnet die Stift-Einstellungen
+- **Innerer Ring:** Stift, Textmarker, Radierer, Auswahl, Formen, Laserpointer, Rückgängig, Wiederholen
+- **Außen oben:** die fünf Stiftarten, Spitze nach außen
+- **Außen rechts:** die vier festen Farben und „Mehr Farben“
+- **Außen links unten:** die drei Stärken
+
+Antippen daneben schließt es. Taste gedrückt halten und schreiben radiert weiterhin. Abschaltbar in den
+Einstellungen.
 
 Samsungs eigenes Menü auf der Stifttaste („Air Command“) gehört zum System. Öffnet sich das statt des
 Pop-ups, in den Galaxy-Einstellungen unter **Erweiterte Funktionen → S Pen → Air Command** „Mit Stifttaste
