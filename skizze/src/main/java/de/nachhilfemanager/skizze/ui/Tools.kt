@@ -66,6 +66,8 @@ data class ToolConfig(
     val fastInk: Boolean = true,
     /** Stiftvorschau: schwebt der S Pen über der Seite, zeigt ein Kreis Größe und Farbe. */
     val hoverPreview: Boolean = true,
+    /** Stifttaste drücken, während der S Pen über der Seite schwebt → Stift-Pop-up. */
+    val penPopup: Boolean = true,
 )
 
 /** Was ausgewählt ist – für die Aktionsleiste über der Auswahl. Koordinaten in px der Zeichenfläche. */

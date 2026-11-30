@@ -78,6 +78,12 @@ fun SettingsScreen(vm: SketchViewModel, version: String, onClose: () -> Unit) {
 
                 Group("Stift und Schreiben") {
                     SettingSwitch("Schnelles Schreiben", "Der Strich erscheint ohne Verzögerung direkt unter der Stiftspitze. Bei Flackern ausschalten.", c.fastInk, vm::setFastInk)
+                    SettingSwitch(
+                        "Stift-Pop-up mit der Stifttaste",
+                        "S Pen über der Seite halten und die Taste kurz drücken: Werkzeuge, Stifte, Farben und Stärken an der Stiftspitze. " +
+                            "Öffnet sich stattdessen Air Command, in den Galaxy-Einstellungen unter S Pen → Air Command „Mit Stifttaste öffnen“ ausschalten.",
+                        c.penPopup, vm::setPenPopup,
+                    )
                     SettingSwitch("Stiftvorschau", "Schwebt der S Pen über der Seite, zeigt ein Punkt Farbe und Größe", c.hoverPreview, vm::setHoverPreview)
                     SettingSwitch("Mit Finger zeichnen", "Sonst zeichnet nur der S Pen, Finger verschieben und zoomen", !c.stylusOnly, onChange = { vm.changeStylusOnly(!it) })
                     SettingSwitch("Formen automatisch korrigieren", "Kreise, Rechtecke und Pfeile werden beim Loslassen sauber", c.autoShape, vm::setAutoShape)

@@ -764,6 +764,43 @@ class SketchUiTest {
         }
     }
 
+    private fun hover(action: Int, x: Float, y: Float, button: Boolean): MotionEvent {
+        val props = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_STYLUS })
+        val coords = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y })
+        val t = SystemClock.uptimeMillis()
+        return MotionEvent.obtain(
+            t, t, action, 1, props, coords, 0, if (button) MotionEvent.BUTTON_STYLUS_PRIMARY else 0, 1f, 1f, 0, 0, 0x4002, 0,
+        )
+    }
+
+    @Test
+    fun penButtonWhileHoveringOpensPenPopup() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            val (x, y) = view.pageToScreen(360f, 600f)
+            scenario.step {
+                view.dispatchGenericMotionEvent(hover(MotionEvent.ACTION_HOVER_ENTER, x, y, false))
+                view.dispatchGenericMotionEvent(hover(MotionEvent.ACTION_HOVER_MOVE, x, y, true))
+                view.dispatchGenericMotionEvent(hover(MotionEvent.ACTION_HOVER_MOVE, x + 1f, y, false))
+            }
+            settle(6)
+            compose.onNodeWithTag("stiftPopup").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/29_stift_popup.png")
+            compose.onNodeWithContentDescription("Stift Bleistift").performClick(); settle(6)
+            assertEquals(PenType.BLEISTIFT, vm.config.penType)
+            compose.onNodeWithTag("stiftPopup").assertDoesNotExist()
+            // Abgeschaltet: kein Pop-up
+            scenario.step { vm.setPenPopup(false) }
+            scenario.step {
+                view.dispatchGenericMotionEvent(hover(MotionEvent.ACTION_HOVER_MOVE, x, y, true))
+                view.dispatchGenericMotionEvent(hover(MotionEvent.ACTION_HOVER_MOVE, x, y, false))
+            }
+            settle(6)
+            compose.onNodeWithTag("stiftPopup").assertDoesNotExist()
+            scenario.step { vm.setPenPopup(true) }
+        }
+    }
+
     /** Zwei Testnotizen für das Tablet: normale Striche und mit „Samsung-Form“-Markierung (experimentell). */
     @Test
     fun writeSampleNotes() {

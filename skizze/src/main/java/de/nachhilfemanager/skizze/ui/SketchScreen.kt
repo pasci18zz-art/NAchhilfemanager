@@ -173,6 +173,11 @@ fun SketchScreen(
         }
     }
     var presetIndex by remember { mutableStateOf(0) }
+    // Stift-Pop-up: Position der Stiftspitze (px im Wurzel-Layout) oder null
+    var penPopupAt by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var lastPenPopupAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var canvasOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var penPopupSize by remember { mutableStateOf(IntSize.Zero) }
     var slotIndex by remember { mutableStateOf<Int?>(null) }
     var confirmRemovePage by remember { mutableStateOf(false) }
     var lastPanel by remember { mutableStateOf<Panel?>(null) }
@@ -266,7 +271,8 @@ fun SketchScreen(
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(if (barsAtBottom) WindowInsetsSides.Horizontal else WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
             ) {
                 AndroidView(
-                    modifier = Modifier.fillMaxSize().clipToBounds().testTag("zeichenflaeche"),
+                    modifier = Modifier.fillMaxSize().clipToBounds().testTag("zeichenflaeche")
+                        .onGloballyPositioned { canvasOrigin = it.positionInRoot() },
                     factory = { ctx ->
                         val sketch = SketchView(ctx).apply {
                             document = vm.document
@@ -275,6 +281,12 @@ fun SketchScreen(
                                 override fun onSelectionChanged(info: SelectionInfo?) = vm.onSelectionChanged(info)
                                 override fun onColorPicked(color: Int) = vm.colorPicked(color)
                                 override fun onAddPage() = vm.addPage()
+                                override fun onPenButton(x: Float, y: Float) {
+                                    openPanel = null
+                                    val at = androidx.compose.ui.geometry.Offset(canvasOrigin.x + x, canvasOrigin.y + y)
+                                    lastPenPopupAt = at
+                                    penPopupAt = if (penPopupAt == null) at else null
+                                }
                             }
                         }
                         view = sketch
@@ -417,6 +429,39 @@ fun SketchScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // --- Stift-Pop-up an der Stiftspitze (Stifttaste beim Schweben) ---
+        if (penPopupAt != null) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { penPopupAt = null } })
+        }
+        run {
+            val at = penPopupAt ?: lastPenPopupAt
+            val gap = with(density) { 24.dp.toPx() }
+            val margin = with(density) { 12.dp.toPx() }
+            val w = penPopupSize.width.toFloat(); val h = penPopupSize.height.toFloat()
+            val x = (at.x - w / 2f).coerceIn(margin, (rootSize.width - w - margin).coerceAtLeast(margin))
+            val above = at.y - gap - h
+            val y = if (above > topBarsBottom + margin) above else (at.y + gap).coerceAtMost((rootSize.height - h - margin).coerceAtLeast(margin))
+            val origin = TransformOrigin(if (w > 0) ((at.x - x) / w).coerceIn(0f, 1f) else 0.5f, if (above > topBarsBottom + margin) 1f else 0f)
+            Box(
+                Modifier
+                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                    .onSizeChanged { penPopupSize = it },
+            ) {
+                AnimatedVisibility(
+                    visible = penPopupAt != null,
+                    enter = fadeIn(tween(140)) + scaleIn(tween(ONE_UI_MEDIUM, easing = OneUiEasing), initialScale = 0.7f, transformOrigin = origin),
+                    exit = fadeOut(tween(120)) + scaleOut(tween(ONE_UI_SHORT, easing = OneUiEasing), targetScale = 0.85f, transformOrigin = origin),
+                ) {
+                    PenPopup(
+                        vm,
+                        onClose = { penPopupAt = null },
+                        onPenSettings = { penPopupAt = null; if (vm.config.tool != Tool.PEN) vm.selectTool(Tool.PEN); openPanel = Panel.PEN },
+                        onMoreColors = { penPopupAt = null; slotIndex = null; openPanel = Panel.COLORS },
+                    )
                 }
             }
         }

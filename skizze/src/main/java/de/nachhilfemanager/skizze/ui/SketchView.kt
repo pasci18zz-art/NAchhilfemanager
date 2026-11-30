@@ -67,6 +67,8 @@ class SketchView(context: Context) : View(context) {
         fun onColorPicked(color: Int) {}
         /** „Seite hinzufügen“ unter der letzten Seite angetippt. */
         fun onAddPage() {}
+        /** Stifttaste wurde gedrückt, während der S Pen schwebte (x, y in px der Zeichenfläche). */
+        fun onPenButton(x: Float, y: Float) {}
     }
 
     /** Schnelles Schreiben (Front Buffer); null, wenn das Gerät es nicht kann. */
@@ -786,14 +788,47 @@ class SketchView(context: Context) : View(context) {
         if (stylus) {
             if (e.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
                 hoverX = -1f
+                penButtonDownAt = 0L
             } else {
                 hoverX = e.x; hoverY = e.y
-                hoverErase = (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+                val pressed = (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                hoverErase = pressed || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+                penButton(pressed, e.x, e.y)
             }
             invalidate()
         }
         super.onHoverEvent(e)
         return stylus || super.onHoverEvent(e)
+    }
+
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        // Manche Geräte melden die Stifttaste als eigenes Ereignis statt im Schwebe-Zustand
+        if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS && e.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY) {
+            penButton(true, e.x, e.y); return true
+        }
+        if (e.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE && e.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY) {
+            penButton(false, e.x, e.y); return true
+        }
+        return super.onGenericMotionEvent(e)
+    }
+
+    // Stifttaste beim Schweben: kurz drücken und loslassen (ohne die Seite zu berühren) = Stift-Pop-up
+    private var penButtonDownAt = 0L
+    private var penButtonHeld = false
+
+    private fun penButton(pressed: Boolean, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (pressed && !penButtonHeld) {
+            penButtonHeld = true; penButtonDownAt = now
+        } else if (!pressed && penButtonHeld) {
+            penButtonHeld = false
+            val quick = penButtonDownAt != 0L && now - penButtonDownAt < 800
+            penButtonDownAt = 0L
+            if (quick && mode == Mode.NONE && config.penPopup && !config.readMode) {
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                listener?.onPenButton(x, y)
+            }
+        }
     }
     /** Schreibhilfe: Hilfslinien der aktuellen Zeile (Ober-, Mittel-, Grundlinie). */
     private fun drawGuides(canvas: Canvas) {
@@ -1167,6 +1202,7 @@ class SketchView(context: Context) : View(context) {
             return false
         }
         hoverX = -1f
+        penButtonDownAt = 0L // Taste beim Aufsetzen gehalten = Radierer, kein Pop-up
         if (stylusErases(e, idx)) { flushWet(); startErase(x, y, sideButton = true); grab(e); return true }
         if (config.pickColor) { grab(e); mode = Mode.PICK; return true }
         if (!stylus && config.stylusOnly) return false

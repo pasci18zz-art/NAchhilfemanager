@@ -15,13 +15,15 @@ Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben u
 | ![Seiten](../docs/screenshots/skizze_seiten.png) | ![Einstellungen](../docs/screenshots/skizze_einstellungen.png) |
 | **Werkzeugleiste unten, Menü öffnet darüber** | **Vier feste Farben und Farb-Menü** |
 | ![Leiste unten](../docs/screenshots/skizze_leiste_unten.png) | ![Farben](../docs/screenshots/skizze_farben.png) |
+| **Stift-Pop-up (Stifttaste beim Schweben)** | |
+| ![Stift-Pop-up](../docs/screenshots/skizze_stift_popup.png) | |
 
 Skizzenblock ist eine **eigene App** mit eigenem Namen, Logo und eigenen Symbolen. Bedienung, Aufbau, Einstellungen
 und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzeichen werden nicht verwendet.
 
 ## Installation
 
-`apk/Skizzenblock-1.5.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.6.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -92,6 +94,17 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
 - Der Radierer prüft nur noch Striche in seiner Nähe und rechnet nichts neu – er läuft auch auf vollen
   Seiten flüssig. „Nur Textmarker radieren“ gilt auch für die S-Pen-Taste.
 - Handballen werden ignoriert.
+
+## Stift-Pop-up
+
+S Pen über der Seite schweben lassen und die **Stifttaste kurz drücken**: An der Stiftspitze erscheint ein
+Pop-up mit den Werkzeugen, den fünf Stiftarten, den vier festen Farben plus „Mehr Farben“, den drei Stärken,
+Rückgängig/Wiederholen und „Stift-Einstellungen“. Antippen daneben schließt es. Taste gedrückt halten und
+schreiben radiert weiterhin. Abschaltbar in den Einstellungen.
+
+Samsungs eigenes Menü auf der Stifttaste („Air Command“) gehört zum System. Öffnet sich das statt des
+Pop-ups, in den Galaxy-Einstellungen unter **Erweiterte Funktionen → S Pen → Air Command** „Mit Stifttaste
+öffnen“ ausschalten.
 
 ## Seiten
 

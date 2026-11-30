@@ -299,6 +299,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("markerGerade", c.highlighterStraight)
             .putBoolean("schnellSchreiben", c.fastInk)
             .putBoolean("schwebeVorschau", c.hoverPreview)
+            .putBoolean("stiftPopup", c.penPopup)
             .apply()
     }
 
@@ -337,6 +338,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun setHighlighterStraight(v: Boolean) = update(config.copy(highlighterStraight = v))
     fun setFastInk(v: Boolean) = update(config.copy(fastInk = v))
     fun setHoverPreview(v: Boolean) = update(config.copy(hoverPreview = v))
+    fun setPenPopup(v: Boolean) = update(config.copy(penPopup = v))
 
     /** Pipette: das nächste Antippen auf der Seite übernimmt die Farbe für das aktive Werkzeug. */
     fun startColorPick() = update(config.copy(pickColor = true, readMode = false))
@@ -608,6 +610,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             highlighterStraight = prefs.getBoolean("markerGerade", false),
             fastInk = prefs.getBoolean("schnellSchreiben", true),
             hoverPreview = prefs.getBoolean("schwebeVorschau", true),
+            penPopup = prefs.getBoolean("stiftPopup", true),
         )
     }
 
