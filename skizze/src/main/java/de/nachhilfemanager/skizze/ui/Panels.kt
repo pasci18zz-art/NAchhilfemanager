@@ -411,66 +411,113 @@ fun PanelButton(label: String, modifier: Modifier = Modifier, danger: Boolean = 
 // Menüs der Werkzeuge
 // ---------------------------------------------------------------------------------------------
 
+/** Größe als Wert 0–100 (wie der Regler in Samsung Notes). */
+@Composable
+fun PercentSlider(label: String, percent: Int, onChange: (Int) -> Unit) {
+    PanelSlider(label, percent.toFloat(), 0f..100f, { onChange(it.roundToInt()) }, format = { it.roundToInt().toString() }, step = 1f)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PenPanel(vm: SketchViewModel, onPick: () -> Unit) {
     val c = vm.config
     val body = Color(0xFF5E6168)
+    var typeList by remember { mutableStateOf(false) }
     PanelCard(392.dp, Modifier.testTag("menue_stift")) {
-        // Stiftarten wie in Samsung Notes (ausgewählter Stift steht höher)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
-            listOf(PenType.FUELLER, PenType.STIFT, PenType.BLEISTIFT, PenType.KALLIGRAFIE, PenType.PINSEL).forEach { p ->
-                val sel = c.penType == p
-                val lift by animateDpAsState(if (sel) 0.dp else 12.dp, tween(260, easing = OneUiEasing), label = "lift")
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(role = Role.RadioButton) { vm.selectPenType(p) }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .semantics { contentDescription = p.label },
-                ) {
-                    Box(Modifier.height(78.dp).width(28.dp)) {
-                        PenIllustration(p, Color(if (sel) c.penColor else 0xFF2B2B2B.toInt()), body, Modifier.offset(y = lift).width(28.dp).height(66.dp))
+        AnimatedContent(
+            targetState = typeList,
+            transitionSpec = {
+                val dir = if (targetState) 1 else -1
+                (slideInHorizontally(tween(ONE_UI_MEDIUM, easing = OneUiEasing)) { it * dir / 4 } + fadeIn(tween(ONE_UI_SHORT))) togetherWith
+                    (slideOutHorizontally(tween(ONE_UI_SHORT, easing = OneUiEasing)) { -it * dir / 4 } + fadeOut(tween(140)))
+            },
+            label = "stiftmenue",
+        ) { listOpen ->
+            if (listOpen) {
+                // Untermenü „Stift“: alle Stiftarten als Liste, wie in Samsung Notes
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                        Box(
+                            Modifier.size(36.dp).clip(CircleShape).clickable { typeList = false }.semantics { contentDescription = "Zurück" },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.ChevronLeft, null) }
+                        Text("Stift", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        if (p == PenType.STIFT) "Kuli" else p.label, fontSize = 12.sp, maxLines = 1,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                        color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    listOf(PenType.FUELLER, PenType.STIFT, PenType.BLEISTIFT, PenType.KALLIGRAFIE, PenType.PINSEL).forEach { p ->
+                        val sel = c.penType == p
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (sel) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                                .clickable(role = Role.RadioButton) { vm.selectPenType(p); typeList = false }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .semantics { contentDescription = p.label },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(width = 30.dp, height = 58.dp)) {
+                                PenIllustration(p, Color(if (sel) c.penColor else 0xFF2B2B2B.toInt()), body, Modifier.width(26.dp).height(56.dp))
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Text(p.label, fontSize = 17.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                            if (sel) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            } else {
+                Column {
+                    // Aktueller Stift: antippen öffnet das Untermenü mit allen Stiften
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { typeList = true }
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                            .semantics { contentDescription = "Stiftart wählen" },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(width = 34.dp, height = 62.dp)) {
+                            PenIllustration(c.penType, Color(c.penColor), body, Modifier.width(30.dp).height(60.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Stift", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(c.penType.label, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    // Favoriten: Stern speichert den aktuellen Stift, lange drücken entfernt
+                    val current = PenFavorite(c.penType, c.penColor, c.penSize)
+                    val isFavorite = current in vm.favorites
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Favoriten", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.width(8.dp))
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                            if (vm.favorites.isEmpty()) {
+                                Text("Stern antippen speichert diesen Stift", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            vm.favorites.forEach { f -> FavoriteChip(f, onClick = { vm.applyFavorite(f) }, onLongClick = { vm.removeFavorite(f) }) }
+                        }
+                        val starColor by animateColorAsState(if (isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant, tween(220), label = "stern")
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable { if (isFavorite) vm.removeFavorite(current) else vm.addFavorite() }
+                                .semantics { contentDescription = if (isFavorite) "Aus Favoriten entfernen" else "Als Favorit speichern" },
+                            contentAlignment = Alignment.Center,
+                        ) { Glyph(24.dp) { starGlyph(starColor, filled = isFavorite) } }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    PercentSlider("Größe", vm.currentPercent(), vm::setPercent)
+                    StrokePreview(Color(c.penColor).copy(alpha = if (c.penType == PenType.BLEISTIFT) 0.75f else 1f), c.penSize)
+                    ColorSets(vm, c.penColor, vm::setPenColor, onPick)
+                    HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchRow("Formen automatisch korrigieren", c.autoShape, vm::setAutoShape, "Kreise, Rechtecke, Linien und Pfeile werden beim Loslassen sauber")
                 }
             }
         }
-        HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        // Favoriten: Stern speichert den aktuellen Stift (wie in Samsung Notes), lange drücken entfernt
-        val current = PenFavorite(c.penType, c.penColor, c.penSize)
-        val isFavorite = current in vm.favorites
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("Favoriten", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(8.dp))
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                if (vm.favorites.isEmpty()) {
-                    Text("Stern antippen speichert diesen Stift", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                vm.favorites.forEach { f -> FavoriteChip(f, onClick = { vm.applyFavorite(f) }, onLongClick = { vm.removeFavorite(f) }) }
-            }
-            val starColor by animateColorAsState(if (isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant, tween(220), label = "stern")
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable { if (isFavorite) vm.removeFavorite(current) else vm.addFavorite() }
-                    .semantics { contentDescription = if (isFavorite) "Aus Favoriten entfernen" else "Als Favorit speichern" },
-                contentAlignment = Alignment.Center,
-            ) { Glyph(24.dp) { starGlyph(starColor, filled = isFavorite) } }
-        }
-        Spacer(Modifier.height(6.dp))
-        PanelSlider("Größe", c.penSize, 0.5f..14f, vm::setPenSize)
-        StrokePreview(Color(c.penColor).copy(alpha = if (c.penType == PenType.BLEISTIFT) 0.75f else 1f), c.penSize)
-        ColorSets(vm, c.penColor, vm::setPenColor, onPick)
-        HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        SwitchRow("Formen automatisch korrigieren", c.autoShape, vm::setAutoShape, "Kreise, Rechtecke, Linien und Pfeile werden beim Loslassen sauber")
     }
 }
 
@@ -495,7 +542,7 @@ private fun FavoriteChip(f: PenFavorite, onClick: () -> Unit, onLongClick: () ->
 fun HighlighterPanel(vm: SketchViewModel, onPick: () -> Unit) {
     val c = vm.config
     PanelCard(372.dp, Modifier.testTag("menue_marker")) {
-        PanelSlider("Größe", c.highlighterSize, 4f..40f, vm::setHighlighterSize)
+        PercentSlider("Größe", vm.currentPercent(), vm::setPercent)
         PanelSlider("Deckkraft", c.highlighterAlpha, 0.15f..0.8f, vm::setHighlighterAlpha, format = { "${(it * 100).roundToInt()} %" }, step = 0.05f)
         StrokePreview(Color(ItemRender.withAlpha(c.highlighterColor, c.highlighterAlpha)), c.highlighterSize)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -565,7 +612,7 @@ fun ShapesPanel(vm: SketchViewModel, onPick: () -> Unit) {
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        PanelSlider("Linie", c.shapeWidth, 0.5f..12f, vm::setShapeWidth)
+        PercentSlider("Linie", vm.currentPercent(), vm::setPercent)
         ColorSets(vm, c.shapeColor, vm::setShapeColor, onPick)
         SectionLabel("Füllung (Rechteck, Ellipse, Dreieck, Raute)")
         FillChooser(vm.fillBase, vm.fillAlpha) { base, alpha -> vm.setFill(base, alpha) }
@@ -601,7 +648,7 @@ fun FillChooser(base: Int, alpha: Float, onChange: (Int, Float) -> Unit) {
 
 /** Schrift-Assistent: Handschrift begradigen und Schreibhilfe. */
 @Composable
-fun AssistPanel(vm: SketchViewModel, hasSelection: Boolean, onStraighten: () -> Unit, onToText: () -> Unit) {
+fun AssistPanel(vm: SketchViewModel, hasSelection: Boolean, onStraighten: () -> Unit) {
     val c = vm.config
     PanelCard(340.dp, Modifier.testTag("menue_assistent")) {
         Text("Schrift-Assistent", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -609,10 +656,7 @@ fun AssistPanel(vm: SketchViewModel, hasSelection: Boolean, onStraighten: () -> 
             if (hasSelection) "Gilt für die Auswahl." else "Gilt für die ganze Seite – oder vorher mit der Auswahl eingrenzen.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PanelButton("Begradigen …", Modifier.weight(1f), onClick = onStraighten)
-            PanelButton("In Text …", Modifier.weight(1f), onClick = onToText)
-        }
+        PanelButton("Begradigen …", Modifier.fillMaxWidth(), onClick = onStraighten)
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
         SectionLabel("Schreibhilfe")
         SwitchRow("Hilfslinien beim Schreiben", c.guides, vm::setGuides, "Ober-, Mittel- und Grundlinie der aktuellen Zeile")
@@ -704,6 +748,81 @@ fun TemplatePreview(bg: PageBackground, paper: Color, modifier: Modifier = Modif
             PageBackground.MILLIMETER -> { hl(g / 2); vl(g / 2); hl(g * 2); vl(g * 2) }
             PageBackground.TODO -> { hl(g * 1.4f, g * 2f); var y = g * 1.1f; while (y < h) { drawRect(Color(0xFF9AA6B8), Offset(g * 0.6f, y), androidx.compose.ui.geometry.Size(g * 0.6f, g * 0.6f), style = Stroke(1f)); y += g * 1.4f } }
         }
+    }
+}
+
+/** Stärke einer der drei Stufen der Leiste festlegen (Wert 0–100). */
+@Composable
+fun PresetPanel(vm: SketchViewModel, index: Int) {
+    val size = vm.sizePresets()[index.coerceIn(0, 2)]
+    val c = vm.config
+    val color = when (c.tool) {
+        Tool.HIGHLIGHTER -> Color(ItemRender.withAlpha(c.highlighterColor, c.highlighterAlpha))
+        Tool.SHAPES -> Color(c.shapeColor)
+        else -> Color(c.penColor)
+    }
+    PanelCard(320.dp, Modifier.testTag("menue_staerke")) {
+        Text("Stärke ${index + 1} festlegen", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text("Der Wert bleibt gespeichert.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+        PercentSlider("Größe", vm.percentOf(size)) { vm.setPreset(index, it) }
+        StrokePreview(color, size)
+    }
+}
+
+/**
+ * Farb-Menü (Dropdown neben den vier festen Farben): Farbsätze, Spektrum, Pipette und eigene gespeicherte Farben.
+ * Mit [slot] ersetzt die gewählte Farbe diesen Platz der Leiste, sonst wird sie nur benutzt.
+ */
+@Composable
+fun ColorsPanel(vm: SketchViewModel, slot: Int?, onPick: () -> Unit) {
+    val c = vm.config
+    val current = when (c.tool) {
+        Tool.HIGHLIGHTER -> c.highlighterColor
+        Tool.SHAPES -> c.shapeColor
+        Tool.LASER -> c.laserColor
+        else -> c.penColor
+    }
+    val onColor: (Int) -> Unit = { col -> if (slot != null) vm.setSlot(slot, col) else vm.quickColor(col) }
+    PanelCard(372.dp, Modifier.testTag("menue_farben")) {
+        Text(if (slot != null) "Farbe ${slot + 1} festlegen" else "Farben", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        ColorSets(vm, current, onColor, onPick)
+        SectionLabel("Eigene Farben")
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            vm.customColors.forEach { col ->
+                CustomSwatch(col, (col and 0xFFFFFF) == (current and 0xFFFFFF), onClick = { onColor(col) }, onLongClick = { vm.removeCustomColor(col) })
+            }
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    .clickable { vm.addCustomColor(current) }
+                    .semantics { contentDescription = "Aktuelle Farbe speichern" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)) }
+        }
+        if (vm.customColors.isNotEmpty()) {
+            Text("Lange drücken entfernt eine eigene Farbe.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CustomSwatch(color: Int, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(end = 6.dp)
+            .size(34.dp)
+            .clip(CircleShape)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .semantics { contentDescription = "Eigene Farbe" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(26.dp).clip(CircleShape).background(Color(color))
+                .border(if (selected) 2.dp else 0.6.dp, if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.15f), CircleShape),
+        )
     }
 }
 

@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 /** Gespeicherte Stift-Kombination (wie die Favoriten in Samsung Notes). */
 data class PenFavorite(val pen: PenType, val color: Int, val size: Float)
@@ -73,6 +74,10 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     var pageStyle by mutableStateOf(document.pageStyle)
         private set
 
+    /** Seitenvorlage als Hilfslinien nach Samsung Notes mitnehmen. */
+    var exportTemplate by mutableStateOf(prefs.getBoolean("vorlageExport", true))
+        private set
+
     var showNotesHint by mutableStateOf(prefs.getBoolean("hinweisNotes", true))
         private set
 
@@ -80,11 +85,18 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     var markShapes by mutableStateOf(prefs.getBoolean("formenMarkieren", false))
         private set
 
-    var penRecents by mutableStateOf(loadColors("zuletztStift", DEFAULT_PEN_RECENTS))
+    /** Vier feste Farben je Werkzeug (stift, marker, form) – vom Nutzer festgelegt, Reihenfolge bleibt. */
+    var colorSlots by mutableStateOf(
+        listOf("stift", "marker", "form").associateWith { loadSlots(it) },
+    )
         private set
-    var highlighterRecents by mutableStateOf(loadColors("zuletztMarker", HIGHLIGHTER_COLORS.take(5)))
+
+    /** Eigene, gespeicherte Farben (Farbvorrat im Farb-Menü). */
+    var customColors by mutableStateOf(loadColors("eigeneFarben", emptyList()))
         private set
-    var shapeRecents by mutableStateOf(loadColors("zuletztForm", DEFAULT_PEN_RECENTS))
+
+    /** Die drei Stärken-Stufen der Leiste je Stift/Textmarker/Form (Größen in Seiteneinheiten). */
+    var presetVersion by mutableIntStateOf(0)
         private set
 
     var favorites by mutableStateOf(loadFavorites())
@@ -300,9 +312,9 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         ),
     )
 
-    fun setPenColor(c: Int) { update(config.copy(penColor = c)); penRecents = rememberColor("zuletztStift", penRecents, c) }
+    fun setPenColor(c: Int) = update(config.copy(penColor = c))
     fun setPenSize(s: Float) = update(config.copy(penSize = s))
-    fun setHighlighterColor(c: Int) { update(config.copy(highlighterColor = c)); highlighterRecents = rememberColor("zuletztMarker", highlighterRecents, c) }
+    fun setHighlighterColor(c: Int) = update(config.copy(highlighterColor = c))
     fun setHighlighterSize(s: Float) = update(config.copy(highlighterSize = s))
     fun setHighlighterAlpha(a: Float) = update(config.copy(highlighterAlpha = a.coerceIn(0.15f, 0.8f)))
     fun setEraserMode(m: EraserMode) = update(config.copy(eraserMode = m))
@@ -311,7 +323,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun setEraseShapes(v: Boolean) = update(config.copy(eraseShapes = v))
     fun setSelectMode(m: SelectMode) = update(config.copy(selectMode = m))
     fun setShapeTool(t: ShapeTool) = update(config.copy(shapeTool = t, tool = Tool.SHAPES))
-    fun setShapeColor(c: Int) { update(config.copy(shapeColor = c)); shapeRecents = rememberColor("zuletztForm", shapeRecents, c) }
+    fun setShapeColor(c: Int) = update(config.copy(shapeColor = c))
     fun setShapeWidth(w: Float) = update(config.copy(shapeWidth = w))
     fun setAutoShape(v: Boolean) = update(config.copy(autoShape = v))
     fun changeStylusOnly(v: Boolean) = update(config.copy(stylusOnly = v))
@@ -344,6 +356,8 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         update(config.copy(shapeFill = fillColor(base, fillAlpha)))
     }
 
+    fun changeExportTemplate(v: Boolean) { exportTemplate = v; prefs.edit().putBoolean("vorlageExport", v).apply() }
+
     fun changeMarkShapes(v: Boolean) { markShapes = v; prefs.edit().putBoolean("formenMarkieren", v).apply() }
 
     /** Farbe aus der Schnellwahl für das aktive Werkzeug. */
@@ -354,8 +368,37 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         else -> { if (config.tool != Tool.PEN) selectTool(Tool.PEN); setPenColor(c) }
     }
 
-    /** Drei Strichstärken-Voreinstellungen je Werkzeug (wie in der Samsung-Notes-Leiste). */
-    fun sizePresets(): List<Float> = when (config.tool) {
+    // --- Stärken-Stufen und Größe 0–100 -------------------------------------------------------
+
+    /** Schlüssel der Stärken-Stufen des aktiven Werkzeugs. */
+    private fun sizeKey(): String = when (config.tool) {
+        Tool.HIGHLIGHTER -> "marker"
+        Tool.SHAPES -> "form"
+        else -> "stift_${config.penType.name}"
+    }
+
+    private fun sizeRange(): ClosedFloatingPointRange<Float> = when (config.tool) {
+        Tool.HIGHLIGHTER -> sizeRangeFor(PenType.TEXTMARKER)
+        Tool.SHAPES -> SHAPE_RANGE
+        else -> sizeRangeFor(config.penType)
+    }
+
+    /** Größe des aktiven Werkzeugs als Wert 0–100 (wie der Regler in Samsung Notes). */
+    fun currentPercent(): Int = toPercent(currentSize(), sizeRange())
+
+    fun setPercent(p: Int) = applySize(fromPercent(p, sizeRange()))
+
+    fun percentOf(size: Float): Int = toPercent(size, sizeRange())
+
+    /** Die drei Stufen der Leiste; vom Nutzer festgelegt und gespeichert. */
+    fun sizePresets(): List<Float> {
+        @Suppress("UNUSED_EXPRESSION") presetVersion
+        val key = sizeKey()
+        val defaults = defaultPresets()
+        return List(3) { prefs.getFloat("stufe_${key}_$it", defaults[it]) }
+    }
+
+    private fun defaultPresets(): List<Float> = when (config.tool) {
         Tool.HIGHLIGHTER -> HIGHLIGHTER_PRESETS
         Tool.SHAPES -> SHAPE_PRESETS
         else -> when (config.penType) {
@@ -366,16 +409,74 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Stufe [index] auf Wert 0–100 setzen und gleich anwenden. */
+    fun setPreset(index: Int, percent: Int) {
+        val size = fromPercent(percent, sizeRange())
+        prefs.edit().putFloat("stufe_${sizeKey()}_$index", size).apply()
+        presetVersion++
+        applySize(size)
+    }
+
     fun currentSize(): Float = when (config.tool) {
         Tool.HIGHLIGHTER -> config.highlighterSize
         Tool.SHAPES -> config.shapeWidth
         else -> config.penSize
     }
 
+    private fun applySize(s: Float) = when (config.tool) {
+        Tool.HIGHLIGHTER -> setHighlighterSize(s)
+        Tool.SHAPES -> setShapeWidth(s)
+        else -> setPenSize(s)
+    }
+
     fun quickSize(s: Float) = when (config.tool) {
         Tool.HIGHLIGHTER -> setHighlighterSize(s)
         Tool.SHAPES -> setShapeWidth(s)
         else -> { if (config.tool != Tool.PEN) selectTool(Tool.PEN); setPenSize(s) }
+    }
+
+    // --- Vier feste Farben + eigene Farben ---------------------------------------------------
+
+    private fun slotKey(): String? = when (config.tool) {
+        Tool.HIGHLIGHTER -> "marker"
+        Tool.SHAPES -> "form"
+        Tool.LASER, Tool.ERASER, Tool.SELECT -> null
+        else -> "stift"
+    }
+
+    /** Die vier Farben der Leiste für das aktive Werkzeug (Laserpointer: feste Farben). */
+    fun slots(): List<Int> = if (config.tool == Tool.LASER) LASER_COLORS else colorSlots[slotKey() ?: "stift"].orEmpty()
+
+    /** Farbe im Platz [index] festlegen und gleich benutzen. Die Reihenfolge der anderen bleibt. */
+    fun setSlot(index: Int, color: Int) {
+        val key = slotKey() ?: return
+        val list = colorSlots.getValue(key).toMutableList()
+        if (index !in list.indices) return
+        list[index] = color or 0xFF000000.toInt()
+        colorSlots = colorSlots + (key to list)
+        prefs.edit().putString("farben_$key", list.joinToString(",")).apply()
+        quickColor(list[index])
+    }
+
+    fun addCustomColor(c: Int) {
+        val v = c or 0xFF000000.toInt()
+        if (v in customColors) return
+        customColors = (customColors + v).takeLast(MAX_CUSTOM_COLORS)
+        prefs.edit().putString("eigeneFarben", customColors.joinToString(",")).apply()
+    }
+
+    fun removeCustomColor(c: Int) {
+        customColors = customColors - c
+        prefs.edit().putString("eigeneFarben", customColors.joinToString(",")).apply()
+    }
+
+    private fun loadSlots(key: String): List<Int> {
+        val default = when (key) {
+            "marker" -> HIGHLIGHTER_COLORS.take(4)
+            else -> DEFAULT_PEN_RECENTS.take(4)
+        }
+        val saved = loadColors("farben_$key", default)
+        return if (saved.size == 4) saved else default
     }
 
     fun addFavorite() {
@@ -389,19 +490,12 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyFavorite(f: PenFavorite) {
         update(config.copy(tool = Tool.PEN, penType = f.pen, penColor = f.color, penSize = f.size))
-        penRecents = rememberColor("zuletztStift", penRecents, f.color)
     }
 
     fun selectBackground(b: PageBackground) { background = b; prefs.edit().putInt("hintergrund", b.ordinal).apply() }
 
     fun hideNotesHint() { showNotesHint = false; prefs.edit().putBoolean("hinweisNotes", false).apply() }
     fun changeShowNotesHint(v: Boolean) { showNotesHint = v; prefs.edit().putBoolean("hinweisNotes", v).apply() }
-
-    private fun rememberColor(key: String, list: List<Int>, c: Int): List<Int> {
-        val l = (listOf(c) + list.filter { it != c }).take(RECENT_COUNT)
-        prefs.edit().putString(key, l.joinToString(",")).apply()
-        return l
-    }
 
     private fun loadColors(key: String, default: List<Int>): List<Int> =
         prefs.getString(key, null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.isNotEmpty() } ?: default
@@ -492,13 +586,32 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         val copy = exportCopy()
         val mark = markShapes
         val paper = pageColor
-        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper) }
+        val template = if (exportTemplate) background else null
+        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, template) }
     }
 
     companion object {
         const val MAX_UNDO = 200
         const val RECENT_COUNT = 5
         const val MAX_FAVORITES = 8
+        const val MAX_CUSTOM_COLORS = 16
+        val SHAPE_RANGE = 0.5f..14f
+
+        /** Größenbereich je Stift (Seiteneinheiten); der Regler läuft darüber von 0 bis 100. */
+        fun sizeRangeFor(p: PenType): ClosedFloatingPointRange<Float> = when (p) {
+            PenType.STIFT -> 0.3f..10f
+            PenType.FUELLER -> 0.5f..12f
+            PenType.BLEISTIFT -> 0.5f..12f
+            PenType.KALLIGRAFIE -> 1f..14f
+            PenType.PINSEL -> 1f..24f
+            PenType.TEXTMARKER -> 4f..50f
+        }
+
+        fun toPercent(size: Float, r: ClosedFloatingPointRange<Float>): Int =
+            (((size - r.start) / (r.endInclusive - r.start)) * 100f).roundToInt().coerceIn(0, 100)
+
+        fun fromPercent(p: Int, r: ClosedFloatingPointRange<Float>): Float =
+            r.start + (r.endInclusive - r.start) * p.coerceIn(0, 100) / 100f
 
         /** Farbpalette wie in Samsung Notes: 2 Reihen. */
         val PALETTE = listOf(

@@ -15,6 +15,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import de.nachhilfemanager.skizze.model.ItemRender
+import de.nachhilfemanager.skizze.model.PageBackground
 import de.nachhilfemanager.skizze.model.RKind
 import de.nachhilfemanager.skizze.model.RStroke
 import de.nachhilfemanager.skizze.model.SketchDocument
@@ -55,11 +56,14 @@ object NotesExport {
      * Striche je Seite: Jedes Element gehört zu der Seite, auf der seine Mitte liegt, und wird relativ zu
      * deren Oberkante übertragen. Leere Seiten am Ende fallen weg.
      */
-    fun toSdocxPages(doc: SketchDocument): List<List<SdocxStroke>> {
+    fun toSdocxPages(doc: SketchDocument, template: PageBackground? = null): List<List<SdocxStroke>> {
         val perPage = List(doc.pageCount) { ArrayList<RStroke>() }
         for (item in doc.items) perPage[doc.pageOf(item)] += ItemRender.strokes(item)
         val last = perPage.indexOfLast { it.isNotEmpty() }
-        return (0..max(0, last)).map { k -> convert(perPage[k], doc.pageTop(k)) }
+        val lines = if (template != null && TemplateStrokes.supported(template))
+            TemplateStrokes.strokes(template, doc.format.width.toFloat(), doc.format.height.toFloat()) else emptyList()
+        val templated = if (lines.isEmpty()) emptyList() else convert(lines, 0f)
+        return (0..max(0, last)).map { k -> templated + convert(perPage[k], doc.pageTop(k)) }
     }
 
     private fun convert(strokes: List<RStroke>, top: Float): List<SdocxStroke> {
@@ -83,13 +87,15 @@ object NotesExport {
         return out
     }
 
-    fun buildSdocx(doc: SketchDocument, title: String, markShapes: Boolean = false, pageColor: Int = WHITE): ByteArray =
+    fun buildSdocx(
+        doc: SketchDocument, title: String, markShapes: Boolean = false, pageColor: Int = WHITE, template: PageBackground? = null,
+    ): ByteArray =
         SdocxWriter.buildPages(
             title = title,
             pageWidth = doc.format.width,
             pageHeight = doc.format.height,
             background = pageColor,
-            pages = toSdocxPages(doc),
+            pages = toSdocxPages(doc, template),
             markShapes = markShapes,
         ).deflatedBytes()
 
@@ -99,11 +105,11 @@ object NotesExport {
      * Schreibt die Notiz in den App-Cache (für Samsung Notes/Teilen) und zusätzlich nach
      * „Download/Skizzenblock“, damit sie auch über „Eigene Dateien“ geöffnet werden kann.
      */
-    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE): Exported {
+    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE, template: PageBackground? = null): Exported {
         val now = Date()
         val title = title(now)
         val name = fileStem(now) + ".sdocx"
-        val bytes = buildSdocx(doc, title, markShapes, pageColor)
+        val bytes = buildSdocx(doc, title, markShapes, pageColor, template)
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
         dir.listFiles()?.forEach { if (it.name.endsWith(".sdocx")) it.delete() }
         val file = File(dir, name)

@@ -13,15 +13,15 @@ Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben u
 | ![Assistent](../docs/screenshots/skizze_assistent.png) | ![Schreibfeld](../docs/screenshots/skizze_schreibfeld.png) |
 | **Seiten: 12 Vorlagen, Papierfarbe, Seitenstil** | **Einstellungen im One-UI-Stil** |
 | ![Seiten](../docs/screenshots/skizze_seiten.png) | ![Einstellungen](../docs/screenshots/skizze_einstellungen.png) |
-| **Werkzeugleiste unten, Menü öffnet darüber** | |
-| ![Leiste unten](../docs/screenshots/skizze_leiste_unten.png) | |
+| **Werkzeugleiste unten, Menü öffnet darüber** | **Vier feste Farben und Farb-Menü** |
+| ![Leiste unten](../docs/screenshots/skizze_leiste_unten.png) | ![Farben](../docs/screenshots/skizze_farben.png) |
 
 Skizzenblock ist eine **eigene App** mit eigenem Namen, Logo und eigenen Symbolen. Bedienung, Aufbau, Einstellungen
 und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzeichen werden nicht verwendet.
 
 ## Installation
 
-`apk/Skizzenblock-1.3.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.4.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -40,10 +40,10 @@ Werkzeug-Menüs nach oben.
 | Gruppe | Inhalt |
 |---|---|
 | Werkzeuge | Stift · Textmarker · Radierer · Auswahl · **Formen** |
-| Farben | fünf zuletzt benutzte Farben des aktiven Werkzeugs |
-| Stärken | drei Strichstärken |
+| Farben | **vier feste Farben**, die du selbst festlegst (ausgewählte Farbe nochmal antippen oder lange drücken), dazu das **Farb-Menü** mit Farbsätzen, Spektrum, Pipette und eigenen Farben |
+| Stärken | **drei feste Stärken**; die ausgewählte nochmal antippen stellt sie ein (0–100), der Wert bleibt gespeichert |
 | Verlauf | Rückgängig · Wiederholen |
-| Zusatz | **In Text** · **Schrift-Assistent (A)** · **Schreibfeld** · **Laserpointer** · **Zoom-Sperre** |
+| Zusatz | **Schrift-Assistent (A)** · **Schreibfeld** · **Laserpointer** · **Zoom-Sperre** |
 
 **Ein Werkzeug nochmal antippen** (oder lange drücken) öffnet seine Einstellungen, wie in Samsung Notes.
 Die Menüs wachsen mit einer kurzen Bewegung aus dem Werkzeug heraus (One-UI-Kurve: schnell an, sanft aus).
@@ -51,13 +51,14 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
 
 ## Werkzeuge
 
-- **Stift:** Füller (druckempfindlich), Kugelschreiber, Bleistift, **Kalligrafie** (Breite hängt von
+- **Stift:** Die Stiftarten liegen wie in Samsung Notes in einem **Untermenü** (oben im Stift-Menü auf den
+  Stift tippen). **Größe von 0 bis 100.** Füller (druckempfindlich), Kugelschreiber, Bleistift, **Kalligrafie** (Breite hängt von
   der Schreibrichtung ab, wie bei einer schrägen, flachen Spitze) und Pinsel (stark druckempfindlich,
   spitz zulaufend). Dazu Größe mit Vorschau und **Favoriten**: Der **Stern** speichert Stiftart, Farbe
   und Größe, lange drücken entfernt einen Favoriten. **Farbsätze** (Standard, Pastell, Kräftig) lassen
   sich mit den Pfeilen oder durch Wischen wechseln. Dazu kommen das Farbspektrum und die **Pipette**
   (Element antippen übernimmt seine Farbe). Außerdem der Schalter „Formen automatisch korrigieren“.
-- **Textmarker:** Größe, **Deckkraft**, Farben, Pipette und **„Gerade Linien“** (jeder Strich wird
+- **Textmarker:** liegt immer **hinter** Schrift und Formen. Größe 0–100, **Deckkraft**, Farben, Pipette und **„Gerade Linien“** (jeder Strich wird
   gerade, fast waagerechte ganz waagerecht). Er ist **durchsichtig**, die Schrift darunter bleibt
   lesbar, auch in Samsung Notes.
 - **Radierer:** Strich-Radierer oder Bereichs-Radierer, Größe, „Nur Textmarker radieren“, „Formen auch
@@ -66,8 +67,8 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
 - **Auswahl:** Lasso oder Rechteck, Alles auswählen, Einfügen. Ausgewähltes lässt sich verschieben,
   an den Ecken skalieren und oben am runden Griff drehen. Die **Kantengriffe** ändern Breite und Höhe
   einzeln. Die Aktionsleiste über der Auswahl bietet Kopieren, Ausschneiden, Duplizieren, Löschen,
-  **Stil ändern** (Farbe und Strichstärke), Füllung, Pfeilspitzen, Punkt +, **In Text umwandeln**,
-  **Begradigen**, Nach vorne und Nach hinten.
+  **Stil ändern** (Farbe und Strichstärke), Füllung, Pfeilspitzen, Punkt +, **Begradigen**, Nach vorne und
+  Nach hinten. Ein **Fingertipp** neben die Auswahl beendet sie.
 - **Formen:** Linie, Pfeil, Doppelpfeil, Kurve, Kurvenpfeil, Rechteck, Ellipse, Dreieck, Raute,
   Koordinatensystem. Dazu Linienfarbe und -breite und eine **Füllung mit Deckkraft**. Füllungen sind
   standardmäßig durchsichtig, Linien und Text darunter bleiben sichtbar.
@@ -84,7 +85,13 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
   ausschalten.
 - **Stiftvorschau:** Schwebt der S Pen über der Seite, zeigt ein Punkt Farbe und Größe des Stifts bzw.
   den Radierkreis (S-Pen-Taste gedrückt = Radierer).
-- Handballen werden ignoriert, Finger verschieben und zoomen (zwei Finger), Doppeltippen zoomt.
+- Ein Finger verschiebt, **zwei Finger zoomen und verschieben gleichzeitig**. Hebt man einen Finger ab, geht
+  das Verschieben mit dem anderen nahtlos weiter. Loslassen in der Bewegung lässt die Seite **auslaufen**
+  wie in Samsung Notes. Mit Zoom-Sperre verschieben nur zwei Finger, ohne Zoom. Doppeltippen zoomt.
+- Der Strich läuft schon beim Schreiben als glatte Kurve (wie der fertige Strich), ohne Ecken.
+- Der Radierer prüft nur noch Striche in seiner Nähe und rechnet nichts neu – er läuft auch auf vollen
+  Seiten flüssig. „Nur Textmarker radieren“ gilt auch für die S-Pen-Taste.
+- Handballen werden ignoriert.
 
 ## Seiten
 
@@ -95,6 +102,10 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
 - **12 Seitenvorlagen:** Leer, Kariert, Liniert, Punkte, Kariert fein, Liniert eng, Mit Rand, Cornell,
   Notenlinien, Millimeter, Iso-Punkte, Checkliste. Die Vorlage ist nur Hilfe in dieser App.
 - **Papierfarbe:** sechs helle Farben. Sie wird auch an Samsung Notes übergeben.
+- **Vorlage mitnehmen** (Einstellungen, Standard an): Kariert, liniert, Rand, Cornell, Millimeter und
+  Notenlinien kommen als dünne, helle Hilfslinien nach Samsung Notes, je Richtung **ein** Strich, damit
+  man sie dort mit einem Griff auswählen oder löschen kann. Punktraster und Checkliste lassen sich so nicht
+  übertragen. Samsungs eigene Vorlagen kann die Datei nicht setzen.
 - Hoch- oder Querformat. Beim Wechsel bleibt jedes Element auf seiner Seite.
 
 ## Einstellungen
@@ -126,13 +137,6 @@ einen hinzu.
   Auswahl, sonst für die ganze Seite. Die Handschrift selbst bleibt erhalten.
 - **Schreibhilfe:** Hilfslinien (Ober-, Mittel- und Grundlinie) beim Schreiben. Auf Wunsch wird eine
   Zeile automatisch begradigt, sobald du in der nächsten weiterschreibst.
-- **In Text:** Echte Handschrifterkennung (Google ML Kit, **Deutsch**). Das Fenster zeigt die
-  Handschrift und den erkannten Text, den du noch korrigieren kannst:
-  - **Kopieren:** In Samsung Notes einfügen ergibt dort **echten Text**.
-  - **Als Text einfügen:** Die Handschrift wird hier durch Text in einer einstrichigen Schrift ersetzt.
-    Sie kommt in Samsung Notes als saubere Striche an.
-
-  Das Erkennungsmodell (ca. 20 MB) wird **beim ersten Mal aus dem Internet geladen**, danach geht es offline.
 - **Schreibfeld:** Ein großes Feld unten zum bequemen Schreiben. Nach einer kurzen Pause wird das
   Geschriebene verkleinert an die blaue Markierung auf der Seite übertragen. Seite antippen setzt die
   Position. Dazu gibt es Leerzeichen und Neue Zeile.
@@ -183,8 +187,7 @@ Die Kontrollpunkte gibt es nur in dieser App. In Samsung Notes sind Formen Stric
   verwendet werden.
 - Tastatur-Text, Bilder und KI-Funktionen von Samsung Notes gibt es nicht. Sie wären durchgestrichen
   bzw. lassen sich nicht als Striche übertragen.
-- Berechtigungen: Internet und Hintergrund-Download nur für das einmalige Laden des
-  Erkennungsmodells (ML Kit).
+- Keine Berechtigungen, kein Internet. Die Handschrifterkennung wurde entfernt.
 
 ## Testnotizen
 
@@ -208,4 +211,3 @@ Inhalt, einmal mit Form-Markierung). Zum Prüfen auf dem Tablet in „Eigene Dat
   (MIT), siehe `src/main/assets/licenses/drawconvert-MIT.txt`.
 - Einstrichige Schrift „EMS Readability“ (SIL Open Font License), siehe
   `src/main/assets/licenses/EMS-Readability-OFL.txt`.
-- Handschrifterkennung: Google ML Kit Digital Ink Recognition.

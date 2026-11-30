@@ -21,10 +21,10 @@ android {
         applicationId = "de.nachhilfemanager.skizze"
         minSdk = 31
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         vectorDrawables { useSupportLibrary = true }
-        // Galaxy-Tablets und -Smartphones sind 64-Bit-ARM – spart die Bibliotheken der anderen Prozessoren (ML Kit)
+        // Galaxy-Tablets und -Smartphones sind 64-Bit-ARM – spart die Bibliotheken der anderen Prozessoren
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -107,7 +107,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.mlkit.digital.ink)
     implementation(libs.graphics.core)
     implementation(libs.motion.prediction)
 

@@ -316,7 +316,9 @@ class SketchUiTest {
             compose.onNodeWithTag("werkzeug_PEN").performClick(); settle()
             compose.onNodeWithTag("menue_stift").assertExists()
             compose.onRoot().captureRoboImage("build/screens/07_menue_stift.png")
-            compose.onNodeWithContentDescription("Bleistift").performClick(); settle()
+            // Stifte sind ein Untermenü: erst „Stiftart wählen“, dann in der Liste den Stift
+            compose.onNodeWithContentDescription("Stiftart wählen").performClick(); settle(6)
+            compose.onNodeWithContentDescription("Bleistift").performClick(); settle(6)
             assertEquals(PenType.BLEISTIFT, vm.config.penType)
 
             compose.onNodeWithTag("werkzeug_SHAPES").performClick(); settle()
@@ -343,7 +345,8 @@ class SketchUiTest {
             scenario.step { vm.selectTool(Tool.PEN); vm.selectPenType(PenType.FUELLER) }
             scenario.step { pen(view, wobblyLine(100f, 600f, 600f, 640f).map { (x, y) -> x to y + 20f * sin(x / 40f) }) }
             assertEquals(3, vm.document.items.size)
-            assertEquals(PenType.TEXTMARKER, (vm.document.items[1] as InkItem).pen)
+            // Textmarker liegt automatisch ganz hinten
+            assertEquals(PenType.TEXTMARKER, (vm.document.items[0] as InkItem).pen)
             assertNotNull((vm.document.items[2] as InkItem).pressures)
 
             // Bereichs-Radierer quer durch den ersten Strich → zwei Teile
@@ -501,16 +504,10 @@ class SketchUiTest {
     }
 
     @Test
-    fun handwritingToTextAndWritingPad() {
+    fun writingPad() {
         val (scenario, view, vm) = launch()
         scenario.use {
             scenario.step { pen(view, wobblyLine(100f, 200f, 300f, 210f)) }
-            scenario.step { pen(view, wobblyLine(100f, 230f, 300f, 236f)) }
-            val ink = vm.document.items.filterIsInstance<InkItem>()
-            scenario.step { view.replaceWithText(ink, "Hallo Welt", 0xFF000000.toInt()) }
-            val text = vm.document.items.single() as de.nachhilfemanager.skizze.model.TextItem
-            assertEquals("Hallo Welt", text.text)
-            assertTrue(NotesExport.toSdocxStrokes(vm.exportCopy()).size >= 8) // Text als Striche (einstrichige Schrift)
             // Schreibfeld: Geschriebenes wird verkleinert an die Schreibposition übertragen
             scenario.step { vm.setPadActive(true) }
             settle()
@@ -567,8 +564,7 @@ class SketchUiTest {
             // Textmarker „Gerade Linien“
             scenario.step { vm.selectTool(Tool.HIGHLIGHTER); vm.setHighlighterStraight(true) }
             scenario.step { pen(view, wobblyLine(100f, 300f, 520f, 312f)) }
-            val hl = vm.document.items.last() as InkItem
-            assertEquals(PenType.TEXTMARKER, hl.pen)
+            val hl = vm.document.items.filterIsInstance<InkItem>().single { it.pen == PenType.TEXTMARKER }
             assertEquals(2, hl.pointCount)
             assertEquals(hl.points[1], hl.points[3], 0.01f)
 
@@ -603,6 +599,128 @@ class SketchUiTest {
             compose.onNodeWithTag("menue_stift").assertExists()
             compose.onRoot().captureRoboImage("build/screens/22_leiste_unten.png")
             scenario.step { vm.changeToolbarBottom(false) }
+        }
+    }
+
+    private fun touch(action: Int, down: Long, pts: List<Pair<Float, Float>>, ids: List<Int>, actionIndex: Int = 0): MotionEvent {
+        val props = Array(pts.size) { i -> MotionEvent.PointerProperties().apply { id = ids[i]; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(pts.size) { i -> MotionEvent.PointerCoords().apply { x = pts[i].first; y = pts[i].second; pressure = 0.5f; size = 0.1f } }
+        val act = if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) action or (actionIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT) else action
+        return MotionEvent.obtain(down, SystemClock.uptimeMillis(), act, pts.size, props, coords, 0, 0, 1f, 1f, 0, 0, 0x1002, 0)
+    }
+
+    @Test
+    fun pinchAndPanTogetherThenOneFingerKeepsMovingAndFlings() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { view.fitToScreen() }
+            val r0 = view.pageRect()
+            val cx = r0.centerX(); val cy = r0.centerY()
+            val down = SystemClock.uptimeMillis()
+            var a = (cx - 60f) to cy; var b = (cx + 60f) to cy
+            scenario.step {
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN, down, listOf(a), listOf(0)))
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_POINTER_DOWN, down, listOf(a, b), listOf(0, 1), 1))
+                // Auseinanderziehen (Zoom) und gleichzeitig nach rechts schieben, ohne abzusetzen
+                for (i in 1..12) {
+                    a = (cx - 60f - i * 8f + i * 3f) to cy; b = (cx + 60f + i * 8f + i * 3f) to cy
+                    view.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, down, listOf(a, b), listOf(0, 1)))
+                }
+            }
+            val zoomed = view.pageRect()
+            assertTrue("gezoomt: ${zoomed.width()} > ${r0.width()}", zoomed.width() > r0.width() * 1.3f)
+            // Ein Finger hebt ab, der andere bewegt weiter – ohne neu aufzusetzen
+            scenario.step {
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_POINTER_UP, down, listOf(a, b), listOf(0, 1), 0))
+                var f = b
+                for (i in 1..10) {
+                    f = (b.first) to (b.second + i * 12f)
+                    view.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, down, listOf(f), listOf(1)))
+                }
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_UP, down, listOf(f), listOf(1)))
+            }
+            val moved = view.pageRect()
+            assertTrue("Seite folgt dem einen Finger: ${moved.top} vs ${zoomed.top}", moved.top > zoomed.top + 40f)
+        }
+    }
+
+    @Test
+    fun fingerTapOutsideEndsSelection() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, wobblyLine(200f, 300f, 400f, 310f)) }
+            scenario.step { vm.selectTool(Tool.SELECT) }
+            scenario.step { view.selectAll() }
+            assertNotNull(vm.selection)
+            val (sx, sy) = view.pageToScreen(650f, 900f) // weit weg von der Auswahl
+            val down = SystemClock.uptimeMillis()
+            scenario.step {
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN, down, listOf(sx to sy), listOf(0)))
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_UP, down, listOf(sx to sy), listOf(0)))
+            }
+            assertEquals(null, vm.selection)
+        }
+    }
+
+    @Test
+    fun eraseOnlyHighlighterKeepsInkAndMarkerStaysBehind() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, wobblyLine(100f, 300f, 600f, 300f)) }
+            scenario.step { vm.selectTool(Tool.HIGHLIGHTER) }
+            scenario.step { pen(view, wobblyLine(100f, 300f, 600f, 300f)) }
+            assertEquals(PenType.TEXTMARKER, (vm.document.items[0] as InkItem).pen)
+            assertEquals(PenType.STIFT, (vm.document.items[1] as InkItem).pen)
+            scenario.step { vm.selectTool(Tool.ERASER); vm.setEraseHighlighterOnly(true) }
+            scenario.step { pen(view, (0..30).map { (80f + it * 18f) to 300f }) }
+            val left = vm.document.items.filterIsInstance<InkItem>()
+            assertEquals(1, left.size)
+            assertEquals(PenType.STIFT, left[0].pen)
+            // Ohne den Schalter geht alles weg
+            scenario.step { vm.setEraseHighlighterOnly(false) }
+            scenario.step { pen(view, (0..30).map { (80f + it * 18f) to 300f }) }
+            assertEquals(0, vm.document.items.size)
+        }
+    }
+
+    @Test
+    fun sizeZeroToHundredPresetsAndFixedColorsStick() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { vm.selectPenType(PenType.STIFT); vm.selectTool(Tool.PEN) }
+            scenario.step { vm.setPercent(0) }
+            assertEquals(SketchViewModel.sizeRangeFor(PenType.STIFT).start, vm.config.penSize, 0.001f)
+            scenario.step { vm.setPercent(100) }
+            assertEquals(SketchViewModel.sizeRangeFor(PenType.STIFT).endInclusive, vm.config.penSize, 0.001f)
+            assertEquals(100, vm.currentPercent())
+            // Stufe 2 festlegen: bleibt gespeichert und wird angewendet
+            scenario.step { vm.setPreset(1, 40) }
+            assertEquals(40, vm.percentOf(vm.sizePresets()[1]))
+            assertEquals(vm.sizePresets()[1], vm.config.penSize, 0.001f)
+            // Andere Stufen bleiben
+            assertEquals(SketchViewModel.PEN_PRESETS[0], vm.sizePresets()[0], 0.001f)
+            // Vier feste Farben: Platz 3 ändern, Reihenfolge der anderen bleibt
+            val before = vm.slots()
+            assertEquals(4, before.size)
+            scenario.step { vm.setSlot(2, 0xFF8E24AA.toInt()) }
+            val after = vm.slots()
+            assertEquals(before[0], after[0]); assertEquals(before[1], after[1]); assertEquals(before[3], after[3])
+            assertEquals(0xFF8E24AA.toInt(), after[2])
+            assertEquals(0xFF8E24AA.toInt(), vm.config.penColor)
+            // Eine andere Farbe wählen verschiebt die Plätze nicht
+            scenario.step { vm.quickColor(before[0]) }
+            assertEquals(after, vm.slots())
+            scenario.step { vm.addCustomColor(0xFF123456.toInt()) }
+            assertTrue(0xFF123456.toInt() in vm.customColors)
+            // Leiste: Dropdown „Mehr Farben“ und Stärke-Menü
+            compose.onNodeWithTag("farbMenue").performClick(); settle(6)
+            compose.onNodeWithTag("menue_farben").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/23_farben.png")
+            compose.onNodeWithTag("farbMenue").performClick(); settle(6)
+            // Stufe 2 ist schon ausgewählt: nochmal antippen öffnet die Einstellung
+            compose.onNodeWithContentDescription("Strichstärke 2").performClick(); settle(6)
+            compose.onNodeWithTag("menue_staerke").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/24_staerke.png")
         }
     }
 

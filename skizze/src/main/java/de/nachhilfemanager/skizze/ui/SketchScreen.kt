@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -126,7 +127,6 @@ import de.nachhilfemanager.skizze.model.HandwritingCleanup
 import de.nachhilfemanager.skizze.model.InkItem
 import de.nachhilfemanager.skizze.model.ItemRender
 import de.nachhilfemanager.skizze.model.PageFormat
-import de.nachhilfemanager.skizze.recognize.InkRecognition
 import kotlin.math.roundToInt
 
 /** Aktionen, die Android-Kontext brauchen (Samsung Notes öffnen, Zwischenablage, Teilen). */
@@ -140,7 +140,7 @@ interface SketchActions {
 enum class ExportDialog { NONE, NOTES_HINT, NOTES_FALLBACK }
 
 /** Was in einem Werkzeug-Pop-up angezeigt wird. */
-private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE }
+private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS }
 
 @Composable
 fun SketchScreen(
@@ -162,6 +162,8 @@ fun SketchScreen(
     var pendingFormat by remember { mutableStateOf<PageFormat?>(null) }
     var showHelp by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var presetIndex by remember { mutableStateOf(0) }
+    var slotIndex by remember { mutableStateOf<Int?>(null) }
     var confirmRemovePage by remember { mutableStateOf(false) }
     var lastPanel by remember { mutableStateOf<Panel?>(null) }
     if (openPanel != null) lastPanel = openPanel
@@ -170,7 +172,6 @@ fun SketchScreen(
     var bottomBarTop by remember { mutableStateOf(Float.NaN) }
     var fullscreen by remember { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf<List<InkItem>?>(null) }
-    var recognize by remember { mutableStateOf<List<InkItem>?>(null) }
     var lastFormat by remember { mutableStateOf(vm.format) }
     val seenVersion = remember { intArrayOf(-1) }
 
@@ -194,13 +195,6 @@ fun SketchScreen(
         if (vm.itemsOnLastPage() > 0) confirmRemovePage = true else vm.removeLastPage()
     }
 
-    fun startToText() {
-        openPanel = null
-        val ink = view?.inkTargets().orEmpty()
-        if (ink.isEmpty()) return
-        recognize = ink
-    }
-
     fun startCleanup() {
         openPanel = null
         val ink = view?.inkTargets().orEmpty()
@@ -222,8 +216,10 @@ fun SketchScreen(
                 onTool = ::onTool,
                 onLongTool = { t -> if (vm.config.tool != t) vm.selectTool(t); openPanel = toolPanel(t) },
                 onAnchor = { p, x -> anchors[p] = x },
-                onToText = ::startToText,
                 onAssist = { openPanel = if (openPanel == Panel.ASSIST) null else Panel.ASSIST },
+                onEditPreset = { i -> presetIndex = i; openPanel = if (openPanel == Panel.PRESET && presetIndex == i) null else Panel.PRESET },
+                onEditSlot = { i -> slotIndex = i; openPanel = if (openPanel == Panel.COLORS && slotIndex == i) null else Panel.COLORS },
+                onColorMenu = { slotIndex = null; openPanel = if (openPanel == Panel.COLORS && slotIndex == null) null else Panel.COLORS },
                 onExitFullscreen = { fullscreen = false },
                 modifier = m,
             )
@@ -300,7 +296,7 @@ fun SketchScreen(
                 )
 
                 vm.selection?.let { sel ->
-                    SelectionBar(sel, vm, view, onToText = ::startToText, onStraighten = ::startCleanup)
+                    SelectionBar(sel, vm, view, onStraighten = ::startCleanup)
                 }
 
                 if (vm.config.padActive) {
@@ -359,6 +355,8 @@ fun SketchScreen(
                 Panel.SELECT -> 320.dp
                 Panel.SHAPES -> 380.dp
                 Panel.LASER -> 300.dp
+                Panel.PRESET -> 320.dp
+                Panel.COLORS -> 372.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
@@ -396,8 +394,10 @@ fun SketchScreen(
                                 onPaste = { openPanel = null; view?.paste(vm.clipboard) },
                             )
                             Panel.SHAPES -> ShapesPanel(vm, onPick = ::startPick)
-                            Panel.ASSIST -> AssistPanel(vm, hasSelection = vm.selection != null, onStraighten = ::startCleanup, onToText = ::startToText)
+                            Panel.ASSIST -> AssistPanel(vm, hasSelection = vm.selection != null, onStraighten = ::startCleanup)
                             Panel.LASER -> LaserPanel(vm)
+                            Panel.PRESET -> PresetPanel(vm, presetIndex)
+                            Panel.COLORS -> ColorsPanel(vm, slotIndex, onPick = ::startPick)
                             Panel.PAGE -> PagePanel(
                                 vm,
                                 onFormat = { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) },
@@ -453,14 +453,6 @@ fun SketchScreen(
     }
 
     cleanup?.let { ink -> CleanupDialog(ink, onApply = { view?.replaceItems(it) }, onDismiss = { cleanup = null }) }
-    recognize?.let { ink ->
-        RecognizeDialog(
-            ink,
-            onInsert = { text -> view?.replaceWithText(ink, text, ink.first().color) },
-            onDismiss = { recognize = null },
-        )
-    }
-
     if (showHelp) HelpDialog(downloadsPath) { showHelp = false }
 
     when (exportDialog) {
@@ -655,8 +647,10 @@ private fun ToolRow(
     onTool: (Tool) -> Unit,
     onLongTool: (Tool) -> Unit,
     onAnchor: (Panel, Float) -> Unit,
-    onToText: () -> Unit,
     onAssist: () -> Unit,
+    onEditPreset: (Int) -> Unit,
+    onEditSlot: (Int) -> Unit,
+    onColorMenu: () -> Unit,
     onExitFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -691,30 +685,68 @@ private fun ToolRow(
                 shapesGlyph(Color(if (c.shapeFill != 0) c.shapeFill else c.shapeColor), ic)
             }
             ToolDivider()
-            // Fünf Farben des aktiven Werkzeugs (zuletzt benutzt)
-            val (recents, current) = when (c.tool) {
-                Tool.HIGHLIGHTER -> vm.highlighterRecents to c.highlighterColor
-                Tool.SHAPES -> vm.shapeRecents to c.shapeColor
-                Tool.LASER -> SketchViewModel.LASER_COLORS to c.laserColor
-                else -> vm.penRecents to c.penColor
+            // Vier feste Farben (vom Nutzer festgelegt). Ausgewählte Farbe nochmal antippen = Farbe ändern.
+            val current = when (c.tool) {
+                Tool.HIGHLIGHTER -> c.highlighterColor
+                Tool.SHAPES -> c.shapeColor
+                Tool.LASER -> c.laserColor
+                else -> c.penColor
             }
             val colorTool = c.tool != Tool.ERASER && c.tool != Tool.SELECT
-            recents.take(if (compact) 3 else 5).forEach { col ->
-                ColorDot(Color(col), selected = colorTool && (col and 0xFFFFFF) == (current and 0xFFFFFF)) { vm.quickColor(col) }
+            vm.slots().forEachIndexed { i, col ->
+                val sel = colorTool && (col and 0xFFFFFF) == (current and 0xFFFFFF)
+                ColorDot(
+                    Color(col), selected = sel, index = i,
+                    onClick = {
+                        if (sel && c.tool != Tool.LASER) onEditSlot(i) else vm.quickColor(col)
+                    },
+                    onLongClick = { if (c.tool != Tool.LASER) { vm.quickColor(col); onEditSlot(i) } },
+                    onAnchor = { onAnchor(Panel.COLORS, it) },
+                )
+            }
+            // Fünfte Stelle: Dropdown mit allen Farben
+            val menuX = remember { floatArrayOf(0f) }
+            Box(
+                Modifier
+                    .padding(horizontal = 3.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (openPanel == Panel.COLORS) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                    .onGloballyPositioned { menuX[0] = it.positionInRoot().x + it.size.width / 2f }
+                    .clickable(role = Role.Button) { onAnchor(Panel.COLORS, menuX[0]); onColorMenu() }
+                    .semantics { contentDescription = "Mehr Farben" }
+                    .testTag("farbMenue"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape).background(
+                        androidx.compose.ui.graphics.Brush.sweepGradient(
+                            listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red),
+                        ),
+                    ),
+                )
+                Box(Modifier.size(13.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurface)
+                }
             }
             Spacer(Modifier.width(14.dp))
-            // Drei Strichstärken
+            // Drei Strichstärken (fest, vom Nutzer einstellbar: ausgewählte nochmal antippen)
             val presets = vm.sizePresets()
             val size = vm.currentSize()
-            presets.forEachIndexed { i, s ->
-                ThicknessLine(i, selected = colorTool && kotlin.math.abs(s - size) < 0.01f) { vm.quickSize(s) }
+            presets.forEachIndexed { i, st ->
+                val sel = colorTool && kotlin.math.abs(st - size) < 0.01f
+                ThicknessLine(
+                    i, selected = sel,
+                    onClick = { if (sel) onEditPreset(i) else vm.quickSize(st) },
+                    onLongClick = { vm.quickSize(st); onEditPreset(i) },
+                    onAnchor = { onAnchor(Panel.PRESET, it) },
+                )
             }
             Spacer(Modifier.width(14.dp))
             BarIcon("Rückgängig", enabled = vm.canUndo, onClick = vm::undo) { undoGlyph(if (vm.canUndo) ic else muted) }
             BarIcon("Wiederholen", enabled = vm.canRedo, onClick = vm::redo) { redoGlyph(if (vm.canRedo) ic else muted) }
             Spacer(Modifier.width(14.dp))
             // Zusatzwerkzeuge (Samsung-Notes-Stil)
-            BarIcon("In Text umwandeln", onClick = onToText) { toTextGlyph(ic) }
             BarIcon("Schrift-Assistent", active = openPanel == Panel.ASSIST, modifier = anchorMod(Panel.ASSIST), onClick = onAssist) {
                 assistGlyph(Color(0xFFD7F1F3), Color(0xFF1C9AA6))
             }
@@ -768,15 +800,21 @@ private fun ToolButton(
     ) { Glyph(28.dp, glyph) }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
+private fun ColorDot(color: Color, selected: Boolean, index: Int, onClick: () -> Unit, onLongClick: () -> Unit, onAnchor: (Float) -> Unit) {
     Box(
         Modifier
             .padding(horizontal = 3.dp)
             .size(40.dp)
             .clip(CircleShape)
-            .clickable(role = Role.RadioButton, onClick = onClick)
-            .semantics { contentDescription = "Farbe" },
+            .onGloballyPositioned { if (selected) onAnchor(it.positionInRoot().x + it.size.width / 2f) }
+            .combinedClickable(
+                role = Role.RadioButton,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .semantics { contentDescription = "Farbe ${index + 1}" },
         contentAlignment = Alignment.Center,
     ) {
         val ring by animateColorAsState(
@@ -788,8 +826,9 @@ private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit) {
+private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, onAnchor: (Float) -> Unit) {
     val thickness = listOf(2.5.dp, 3.5.dp, 4.8.dp)[index]
     val bg by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0f),
@@ -801,7 +840,8 @@ private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit) {
             .size(width = 42.dp, height = 40.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .onGloballyPositioned { if (selected) onAnchor(it.positionInRoot().x + it.size.width / 2f) }
+            .combinedClickable(role = Role.RadioButton, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = "Strichstärke ${index + 1}" },
         contentAlignment = Alignment.Center,
     ) {
@@ -819,7 +859,7 @@ private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onToText: () -> Unit, onStraighten: () -> Unit) {
+private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onStraighten: () -> Unit) {
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf<String?>(null) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
@@ -854,7 +894,6 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
                     }
                     if (sel.canArrow) BarAction(Icons.Rounded.East, "Pfeil") { view?.cycleArrowsSelection() }
                     if (sel.canAddPoint) BarAction(Icons.Rounded.AddCircleOutline, "Punkt +") { view?.addPointToSelection() }
-                    if (sel.hasInk) BarAction(Icons.Rounded.TextFields, "In Text umwandeln", onClick = onToText)
                     if (sel.hasInk) BarAction(Icons.Rounded.Straighten, "Begradigen", onClick = onStraighten)
                     BarAction(Icons.Rounded.FlipToFront, "Nach vorne") { view?.bringSelectionToFront() }
                     BarAction(Icons.Rounded.FlipToBack, "Nach hinten") { view?.sendSelectionToBack() }
@@ -984,62 +1023,6 @@ private fun PreviewPair(l1: String, a: androidx.compose.ui.graphics.ImageBitmap?
             }
         }
     }
-}
-
-@Composable
-private fun RecognizeDialog(ink: List<InkItem>, onInsert: (String) -> Unit, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var status by remember { mutableStateOf("Erkennungsmodell wird vorbereitet …") }
-    var text by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    val image = remember(ink) { NotesExport.renderItems(ink, maxSide = 1000)?.asImageBitmap() }
-    LaunchedEffect(ink) {
-        try {
-            if (!InkRecognition.isModelReady()) status = "Deutsches Erkennungsmodell wird einmalig geladen (ca. 20 MB) …"
-            InkRecognition.ensureModel()
-            status = "Handschrift wird erkannt …"
-            text = InkRecognition.recognize(ink)
-            if (text.isNullOrBlank()) { failed = true; status = "Keine Schrift erkannt." }
-        } catch (t: Throwable) {
-            failed = true
-            status = "Erkennung nicht möglich: ${t.message ?: t.javaClass.simpleName}. Für das erste Laden des Modells ist Internet nötig."
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Handschrift in Text") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text("Handschrift", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)).background(Color.White)) {
-                    if (image != null) Image(image, null, Modifier.fillMaxSize().padding(6.dp), contentScale = ContentScale.Fit)
-                }
-                Text("Erkannter Text", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val t = text
-                if (t == null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!failed) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(status, fontSize = 14.sp)
-                    }
-                } else {
-                    OutlinedTextField(value = t, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth().testTag("erkannterText"), minLines = 2)
-                    Text("Kopieren und in Samsung Notes einfügen ergibt dort echten Text.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = {
-            Row {
-                TextButton(enabled = !text.isNullOrBlank(), onClick = {
-                    val cm = context.getSystemService(ClipboardManager::class.java)
-                    cm.setPrimaryClip(ClipData.newPlainText("Text", text))
-                    onDismiss()
-                }) { Text("Kopieren") }
-                TextButton(enabled = !text.isNullOrBlank(), onClick = { onInsert(text!!); onDismiss() }) { Text("Als Text einfügen") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
-    )
 }
 
 @Composable

@@ -13,8 +13,10 @@ import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.OverScroller
 import androidx.input.motionprediction.MotionEventPredictor
 import de.nachhilfemanager.skizze.model.Affine
 import de.nachhilfemanager.skizze.model.FloatList
@@ -255,26 +257,39 @@ class SketchView(context: Context) : View(context) {
         private set
     private var caretLineStart = 40f
 
-    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScale(d: ScaleGestureDetector): Boolean {
-            zoomAround(zoom * d.scaleFactor, d.focusX, d.focusY)
-            return true
-        }
-    }).apply { isQuickScaleEnabled = false }
-
+    /** Nur für das Doppeltippen (Zoom zurücksetzen); Verschieben und Zoomen macht [navigate]. */
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
-        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (scaleDetector.isInProgress) return false
-            offsetX -= dx; offsetY -= dy
-            clampOffset(); viewportChanged()
-            return true
-        }
         override fun onDoubleTap(e: MotionEvent): Boolean {
             if (abs(zoom - 1f) > 0.02f) fitToScreen() else zoomAround(2f, e.x, e.y)
             return true
         }
     })
+
+    // Verschieben + Zoomen mit denselben Fingern, danach läuft die Seite weiter (Fling)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val maxFling = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
+    private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+    private val scroller = OverScroller(context)
+    private var velocity: VelocityTracker? = null
+    private var navCount = 0
+    private var navCx = 0f
+    private var navCy = 0f
+    private var navSpan = 0f
+    private var navStartX = 0f
+    private var navStartY = 0f
+    private var navStartTime = 0L
+    private var navMoved = false
+    private var navMulti = false
+    private val flingRunnable = object : Runnable {
+        override fun run() {
+            if (scroller.computeScrollOffset()) {
+                offsetX = scroller.currX.toFloat(); offsetY = scroller.currY.toFloat()
+                viewportChanged()
+                postOnAnimation(this)
+            }
+        }
+    }
 
     init {
         isFocusable = true
@@ -296,6 +311,7 @@ class SketchView(context: Context) : View(context) {
         alignLineIds.retainAll(ids)
         nodeDirty = true
         flushWet()
+        if (formatChanged) stopFling()
         if (formatChanged) { fitPending = true; requestFit() } else if (width > 0) clampOffset()
         invalidate()
     }
@@ -417,25 +433,6 @@ class SketchView(context: Context) : View(context) {
         edited()
     }
 
-    /**
-     * Ersetzt Handschrift durch Text (einstrichige Schrift) an derselben Stelle. Die Schriftgröße richtet sich nach
-     * der Zeilenhöhe der Handschrift.
-     */
-    fun replaceWithText(ink: List<InkItem>, text: String, color: Int) {
-        if (ink.isEmpty() || text.isBlank()) return
-        val lines = HandwritingCleanup.lines(ink)
-        val lineH = lines.map { it.bottom - it.top }.sorted().let { it[it.size / 2] }
-        val size = (lineH * 0.95f).coerceIn(10f, 80f)
-        val l = lines.minOf { it.left }; val t = lines.minOf { it.top }
-        val item = TextItem(document.newId(), text.trim(), size, color, size * StrokeFont.WEIGHT, Affine.translate(l, t))
-        val ids = ink.mapTo(HashSet()) { it.id }
-        val index = document.items.indexOfFirst { it.id in ids }.coerceAtLeast(0)
-        document.items.removeAll { it.id in ids }
-        document.items.add(index.coerceAtMost(document.items.size), item)
-        selected.clear(); selected += item.id
-        edited()
-    }
-
     private fun replaceSelected(f: (Item) -> Item) {
         if (selected.isEmpty()) return
         var changed = false
@@ -545,12 +542,24 @@ class SketchView(context: Context) : View(context) {
         viewportChanged()
     }
 
-    private fun clampOffset() {
+    /** Erlaubter Bereich für die Seitenposition: minX, maxX, minY, maxY (px). */
+    private fun offsetBounds(): FloatArray {
         val w = pageW * scale; val h = pageH * scale + addPageSpace
         val top = paddingTopPx + marginPx
         val bottom = height - paddingBottomPx - marginPx
-        offsetX = if (w <= width - 2 * marginPx) (width - w) / 2f else offsetX.coerceIn(width - marginPx - w, marginPx)
-        offsetY = if (h <= bottom - top) offsetY.coerceIn(top, bottom - h) else offsetY.coerceIn(bottom - h, top)
+        val fixedX = w <= width - 2 * marginPx
+        val minX = if (fixedX) (width - w) / 2f else width - marginPx - w
+        val maxX = if (fixedX) (width - w) / 2f else marginPx
+        val smallY = h <= bottom - top
+        val minY = if (smallY) top else bottom - h
+        val maxY = if (smallY) bottom - h else top
+        return floatArrayOf(minX, maxX, minY, maxY)
+    }
+
+    private fun clampOffset() {
+        val b = offsetBounds()
+        offsetX = offsetX.coerceIn(b[0], b[1])
+        offsetY = offsetY.coerceIn(b[2], max(b[2], b[3]))
     }
 
     private fun viewportChanged() {
@@ -1186,32 +1195,35 @@ class SketchView(context: Context) : View(context) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                stopFling()
                 predictor?.record(e)
                 if (showAddPage && addPageRect().contains(e.x, e.y)) { mode = Mode.BUTTON; return true }
                 if (!begin(e, 0)) {
-                    // Zoom-Sperre: Finger bewegen die Ansicht nicht
-                    mode = if (config.zoomLocked) Mode.IGNORE else Mode.NAVIGATE
-                    if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e) }
+                    mode = Mode.NAVIGATE
+                    gestureDetector.onTouchEvent(e)
+                    navigate(e)
                 }
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = e.actionIndex
                 // Handfläche lag zuerst auf – der danach aufgesetzte S Pen arbeitet trotzdem
-                if ((mode == Mode.NAVIGATE || mode == Mode.IGNORE) && isStylus(e, idx)) {
+                if (mode == Mode.NAVIGATE && isStylus(e, idx)) {
                     if (begin(e, idx)) return true
                 }
                 // Zweiter Finger beim Fingerzeichnen → abbrechen, zoomen/verschieben
                 val activeIdx = e.findPointerIndex(activePointerId)
-                if (mode != Mode.NAVIGATE && mode != Mode.NONE && mode != Mode.IGNORE && activeIdx >= 0 && !isStylus(e, activeIdx)) {
+                if (mode != Mode.NAVIGATE && mode != Mode.NONE && activeIdx >= 0 && !isStylus(e, activeIdx)) {
                     cancelGesture()
-                    mode = if (config.zoomLocked) Mode.IGNORE else Mode.NAVIGATE
+                    mode = Mode.NAVIGATE
+                    navigate(e, restart = true)
+                    return true
                 }
-                if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e) }
+                if (mode == Mode.NAVIGATE) navigate(e)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e); return true }
+                if (mode == Mode.NAVIGATE) { navigate(e); return true }
                 if (mode == Mode.IGNORE || mode == Mode.BUTTON || mode == Mode.PICK) return true
                 val i = e.findPointerIndex(activePointerId)
                 if (i < 0) return true
@@ -1222,15 +1234,15 @@ class SketchView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
-                if (e.getPointerId(e.actionIndex) == activePointerId && mode != Mode.NAVIGATE && mode != Mode.IGNORE) {
+                if (mode == Mode.NAVIGATE) {
+                    navigate(e)
+                } else if (e.getPointerId(e.actionIndex) == activePointerId && mode != Mode.IGNORE) {
                     val i = e.actionIndex
                     move(e.getX(i), e.getY(i), e.getPressure(i))
                     finish(e.getX(i), e.getY(i))
                     mode = Mode.NONE
                     activePointerId = -1
                     invalidate()
-                } else if (mode == Mode.NAVIGATE) {
-                    scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e)
                 }
                 return true
             }
@@ -1241,7 +1253,8 @@ class SketchView(context: Context) : View(context) {
                         listener?.onAddPage()
                     }
                 } else if (mode == Mode.NAVIGATE) {
-                    scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e)
+                    gestureDetector.onTouchEvent(e)
+                    navigate(e)
                 } else if (mode != Mode.NONE && mode != Mode.IGNORE) {
                     move(e.x, e.y, e.pressure)
                     finish(e.x, e.y)
@@ -1252,18 +1265,117 @@ class SketchView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e) }
+                if (mode == Mode.NAVIGATE) endNavigate(fling = false)
                 cancelGesture()
                 mode = Mode.NONE
                 activePointerId = -1
                 invalidate()
                 return true
             }
-            else -> {
-                if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e) }
-                return true
+            else -> return true
+        }
+    }
+
+    // --- Verschieben, Zoomen, Nachlauf ---------------------------------------------------------
+
+    private fun stopFling() {
+        removeCallbacks(flingRunnable)
+        scroller.forceFinished(true)
+    }
+
+    /** Schwerpunkt und mittlerer Abstand aller aufliegenden Finger (ohne den, der gerade abgehoben wird). */
+    private fun measure(e: MotionEvent): FloatArray {
+        val skip = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP || e.actionMasked == MotionEvent.ACTION_UP) e.actionIndex else -1
+        var n = 0; var cx = 0f; var cy = 0f
+        for (i in 0 until e.pointerCount) if (i != skip) { cx += e.getX(i); cy += e.getY(i); n++ }
+        if (n == 0) return floatArrayOf(0f, 0f, 0f, 0f)
+        cx /= n; cy /= n
+        var span = 0f
+        for (i in 0 until e.pointerCount) if (i != skip) span += hypot(e.getX(i) - cx, e.getY(i) - cy)
+        return floatArrayOf(cx, cy, span / n, n.toFloat())
+    }
+
+    /**
+     * Ein Finger verschiebt, zwei Finger verschieben und zoomen gleichzeitig – auch wenn ein Finger dazukommt
+     * oder abgehoben wird, bleibt die Bewegung durchgehend. Mit Zoom-Sperre verschieben nur zwei Finger, ohne Zoom.
+     */
+    private fun navigate(e: MotionEvent, restart: Boolean = false) {
+        val m = measure(e)
+        val count = m[3].toInt()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                velocity?.recycle(); velocity = VelocityTracker.obtain()
+                navStartX = e.x; navStartY = e.y; navStartTime = e.eventTime
+                navMoved = false; navMulti = false
+                navCx = m[0]; navCy = m[1]; navSpan = m[2]; navCount = count
+                velocity?.addMovement(e)
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                // Fingerzahl ändert sich: neu ansetzen, damit nichts springt
+                if (restart || velocity == null) { velocity?.recycle(); velocity = VelocityTracker.obtain() }
+                navMulti = true
+                navCx = m[0]; navCy = m[1]; navSpan = m[2]; navCount = count
+                velocity?.clear()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (count != navCount) { navCx = m[0]; navCy = m[1]; navSpan = m[2]; navCount = count; return }
+                if (!navMoved && hypot(e.x - navStartX, e.y - navStartY) > touchSlop) navMoved = true
+                if (count >= 2) navMoved = true
+                val canPan = !config.zoomLocked || count >= 2
+                if (canPan && (navMoved)) {
+                    offsetX += m[0] - navCx; offsetY += m[1] - navCy
+                    if (count >= 2 && !config.zoomLocked && navSpan > 8f && m[2] > 8f) {
+                        zoomAround(zoom * m[2] / navSpan, m[0], m[1])
+                    } else {
+                        clampOffset(); viewportChanged()
+                    }
+                    velocity?.addMovement(e)
+                }
+                navCx = m[0]; navCy = m[1]; navSpan = m[2]
+            }
+            MotionEvent.ACTION_UP -> {
+                velocity?.addMovement(e)
+                val tap = !navMoved && !navMulti && e.eventTime - navStartTime < 300
+                if (tap) onFingerTap(e.x, e.y)
+                endNavigate(fling = navMoved && (!config.zoomLocked || navMulti))
             }
         }
+    }
+
+    private fun endNavigate(fling: Boolean) {
+        val v = velocity ?: return
+        if (fling) {
+            v.computeCurrentVelocity(1000, maxFling)
+            val vx = v.xVelocity; val vy = v.yVelocity
+            if (hypot(vx, vy) > minFling * 2) {
+                val b = offsetBounds()
+                scroller.fling(offsetX.toInt(), offsetY.toInt(), vx.toInt(), vy.toInt(), b[0].toInt(), b[1].toInt(), b[2].toInt(), b[3].toInt())
+                postOnAnimation(flingRunnable)
+            }
+        }
+        v.recycle(); velocity = null
+    }
+
+    /** Ein Fingertipp: beendet die Auswahl bzw. die Kontrollpunkte einer Form (Stift muss dafür nicht benutzt werden). */
+    private fun onFingerTap(x: Float, y: Float) {
+        if (selected.isNotEmpty()) {
+            val q = selectionQuad()
+            val inside = q != null && pointInQuad(q, x, y)
+            if (!inside) { clearSelectionInternal(); notifySelection(); invalidate() }
+        } else if (editShapeId != null) {
+            editShapeId = null; invalidate()
+        }
+    }
+
+    private fun pointInQuad(q: FloatArray, x: Float, y: Float): Boolean {
+        var inside = false
+        var j = 3
+        for (i in 0 until 4) {
+            val xi = q[2 * i]; val yi = q[2 * i + 1]; val xj = q[2 * j]; val yj = q[2 * j + 1]
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
     }
 
     private fun cancelGesture() {
@@ -1370,16 +1482,45 @@ class SketchView(context: Context) : View(context) {
         return w.isValid
     }
 
-    /** Neue Punkte des Strichs als Stück in den schnellen Puffer zeichnen. */
+    /**
+     * Neue Punkte des Strichs als Stück in den schnellen Puffer zeichnen. Der Strich läuft wie der fertige Strich
+     * als Kurve durch die Mittelpunkte der Rohpunkte (ohne Knicke); das letzte Stück bis zur Stiftspitze wird
+     * vorläufig gerade gezogen und beim nächsten Stück von der Kurve überdeckt.
+     */
     private fun sendWet() {
         val w = wetInk ?: return
         val n = activePoints.size / 2
         if (n == 0 || n == wetSent) return
-        val from = max(0, wetSent - 1)
-        val count = n - from
-        val pts = FloatArray(count * 2) { k -> if (k % 2 == 0) sx(activePoints[(from + k / 2) * 2]) else sy(activePoints[(from + k / 2) * 2 + 1]) }
-        val widths = FloatArray(max(1, count - 1)) { k -> liveWidth(from + k, min(from + k + 1, n - 1)) * scale }
-        w.render(WetSegment(pts, widths, drawColor))
+        val out = FloatList(64)
+        val widths = FloatList(32)
+        fun px0(i: Int) = sx(activePoints[2 * i])
+        fun py0(i: Int) = sy(activePoints[2 * i + 1])
+        if (n == 1) {
+            out.add(px0(0)); out.add(py0(0)); widths.add(liveWidth(0, 0) * scale)
+        } else {
+            // Kurvenstücke i = max(1, wetSent-1) … n-2 (jedes von Mitte(i-1,i) über i nach Mitte(i,i+1))
+            val firstQuad = max(1, wetSent - 1)
+            var sxp = if (firstQuad == 1) px0(0) else (px0(firstQuad - 1) + px0(firstQuad)) / 2f
+            var syp = if (firstQuad == 1) py0(0) else (py0(firstQuad - 1) + py0(firstQuad)) / 2f
+            out.add(sxp); out.add(syp)
+            for (i in firstQuad..n - 2) {
+                val cx = px0(i); val cy = py0(i)
+                val ex = (cx + px0(i + 1)) / 2f; val ey = (cy + py0(i + 1)) / 2f
+                val len = hypot(cx - sxp, cy - syp) + hypot(ex - cx, ey - cy)
+                val steps = max(1, ceil(len / 3f).toInt())
+                val wd = liveWidth(i, i + 1) * scale
+                for (k in 1..steps) {
+                    val t = k.toFloat() / steps; val u = 1f - t
+                    out.add(u * u * sxp + 2 * u * t * cx + t * t * ex)
+                    out.add(u * u * syp + 2 * u * t * cy + t * t * ey)
+                    widths.add(wd)
+                }
+                sxp = ex; syp = ey
+            }
+            // vorläufiges Ende bis zur Stiftspitze
+            out.add(px0(n - 1)); out.add(py0(n - 1)); widths.add(liveWidth(n - 2, n - 1) * scale)
+        }
+        w.render(WetSegment(out.toArray(), widths.toArray(), drawColor))
         wetSent = n
     }
 
@@ -1469,7 +1610,7 @@ class SketchView(context: Context) : View(context) {
             val (ex, ey) = straightEnd(raw)
             raw = floatArrayOf(raw[0], raw[1], ex, ey)
             val item = InkItem(document.newId(), drawPen, drawColor, drawSize, raw)
-            document.items.add(item)
+            document.items.add(insertIndexFor(item), item)
             edited()
             return
         }
@@ -1495,7 +1636,7 @@ class SketchView(context: Context) : View(context) {
         } else StrokeGeometry.smooth(thinned, thinnedP)
         val usesPressure = drawPen == PenType.FUELLER || drawPen == PenType.PINSEL
         val item = InkItem(document.newId(), drawPen, drawColor, drawSize, pts, if (usesPressure) pr else null)
-        document.items.add(item)
+        document.items.add(insertIndexFor(item), item)
         guideUntil = SystemClock.uptimeMillis() + 1500
         if (config.autoAlign && drawPen != PenType.TEXTMARKER) {
             val bb = ItemRender.boundsOf(pts)
@@ -1504,6 +1645,13 @@ class SketchView(context: Context) : View(context) {
             alignLineIds += item.id
         }
         edited()
+    }
+
+    /** Textmarker liegt immer hinter Schrift, Formen und Text (hinter allem außer anderem Textmarker). */
+    private fun insertIndexFor(item: Item): Int {
+        if (item !is InkItem || item.pen != PenType.TEXTMARKER) return document.items.size
+        val first = document.items.indexOfFirst { !(it is InkItem && it.pen == PenType.TEXTMARKER) }
+        return if (first < 0) document.items.size else first
     }
 
     private fun strokeWidthFor() = when (drawPen) {
@@ -1843,7 +1991,8 @@ class SketchView(context: Context) : View(context) {
     private fun erasable(item: Item): Boolean = when (item) {
         is TextItem -> false
         is ShapeItem -> config.eraseShapes
-        is InkItem -> !(config.eraseHighlighterOnly && !eraseAll) || item.pen == PenType.TEXTMARKER
+        // „Nur Textmarker radieren“ gilt auch für die S-Pen-Taste (wie in Samsung Notes)
+        is InkItem -> !config.eraseHighlighterOnly || item.pen == PenType.TEXTMARKER
     }
 
     private fun eraseAt(x: Float, y: Float) {
@@ -1851,11 +2000,18 @@ class SketchView(context: Context) : View(context) {
         val ex = px(x); val ey = py(y)
         val r = eraserRadiusPx() / scale
         val area = config.eraserMode == EraserMode.AREA
+        var changed = false
         var i = 0
         while (i < document.items.size) {
             val item = document.items[i]
-            if (!erasable(item) || !ItemRender.hitTest(item, ItemRender.strokes(item), ex, ey, r)) { i++; continue }
+            // Erst die gespeicherte Begrenzung prüfen (billig), erst dann die Striche – und nie neu berechnen
+            val rd = rendered(item)
+            val bb = rd.bounds
+            if (ex < bb[0] - r || ex > bb[2] + r || ey < bb[1] - r || ey > bb[3] + r ||
+                !erasable(item) || !ItemRender.hitTest(item, rd.strokes, ex, ey, r)
+            ) { i++; continue }
             erasedSomething = true
+            changed = true
             if (area && item is InkItem) {
                 // Bereichs-Radierer: nur die berührten Punkte entfernen, Rest bleibt als Teilstriche
                 val pieces = splitInk(item, ex, ey, r + item.size / 2)
@@ -1866,8 +2022,8 @@ class SketchView(context: Context) : View(context) {
                 document.items.removeAt(i)
                 selected.remove(item.id)
             }
-            nodeDirty = true
         }
+        if (changed) nodeDirty = true
     }
 
     private fun splitInk(item: InkItem, ex: Float, ey: Float, r: Float): List<InkItem> {
@@ -1899,6 +2055,7 @@ class SketchView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        stopFling()
         removeCallbacks(holdRunnable)
         removeCallbacks(clearWet)
     }

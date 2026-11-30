@@ -98,6 +98,11 @@ fun SettingsScreen(vm: SketchViewModel, version: String, onClose: () -> Unit) {
                 }
 
                 Group("Samsung Notes") {
+                    SettingSwitch(
+                        "Seitenvorlage mitnehmen",
+                        "Kariert, liniert usw. kommen als dünne helle Hilfslinien (je Richtung ein Strich) nach Samsung Notes. Punktraster entfallen.",
+                        vm.exportTemplate, vm::changeExportTemplate,
+                    )
                     SettingSwitch("Hinweis nach dem Öffnen", "Erklärt, wie die Notiz in Samsung Notes weiterbearbeitet wird", vm.showNotesHint, vm::changeShowNotesHint)
                     SettingSwitch(
                         "Formen als Samsung-Formen (Test)",
@@ -119,7 +124,7 @@ fun SettingsScreen(vm: SketchViewModel, version: String, onClose: () -> Unit) {
                     Text(
                         "Eigenständige App, aufgebaut wie Samsung Notes und für die Übergabe dorthin gemacht. Sie stammt nicht " +
                             "von Samsung. Samsung und Samsung Notes sind Marken der Samsung Electronics Co., Ltd.\n\n" +
-                            "Enthält: drawconvert (MIT), Schrift „EMS Readability“ (SIL OFL), Google ML Kit, AndroidX.",
+                            "Enthält: drawconvert (MIT), Schrift „EMS Readability“ (SIL OFL), AndroidX.",
                         fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(20.dp),
                     )

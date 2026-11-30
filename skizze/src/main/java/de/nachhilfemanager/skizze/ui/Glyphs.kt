@@ -114,15 +114,6 @@ fun DrawScope.redoGlyph(c: Color) {
     outline(p, c)
 }
 
-/** „Handschrift in Text“: Stift mit A im Kreis. */
-fun DrawScope.toTextGlyph(c: Color) {
-    outline(poly(6.6f, 11.4f, 13.4f, 4.6f, 16f, 7.2f, 9.2f, 14f), c)
-    outline(poly(6.6f, 11.4f, 9.2f, 14f, 4.2f, 16.6f), c)
-    drawCircle(c, 5.2f, Offset(16.6f, 16.6f), style = Stroke(SW))
-    line(c, 14.4f, 19.4f, 16.6f, 13.6f, 18.8f, 19.4f, w = 1.4f)
-    line(c, 15.2f, 17.4f, 18f, 17.4f, w = 1.3f)
-}
-
 /** „Schrift-Assistent“: großes, umrandetes A (wie das türkise A in Samsung Notes). */
 fun DrawScope.assistGlyph(fill: Color, stroke: Color) {
     val outer = Path().apply {
