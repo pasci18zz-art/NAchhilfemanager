@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -573,7 +574,7 @@ class SketchUiTest {
             compose.onNodeWithContentDescription("Seite").performClick(); settle()
             compose.onNodeWithTag("menue_seite").assertExists()
             compose.onRoot().captureRoboImage("build/screens/19_menue_seite.png")
-            compose.onNodeWithContentDescription("+ Seite").performClick(); settle()
+            compose.onNodeWithContentDescription("+ Seite").performScrollTo().performClick(); settle()
             assertEquals(2, vm.pageCount)
             compose.onRoot().captureRoboImage("build/screens/20_zwei_seiten.png")
             scenario.step { vm.undo() }
@@ -721,6 +722,45 @@ class SketchUiTest {
             compose.onNodeWithContentDescription("Strichstärke 2").performClick(); settle(6)
             compose.onNodeWithTag("menue_staerke").assertExists()
             compose.onRoot().captureRoboImage("build/screens/24_staerke.png")
+        }
+    }
+
+    @Test
+    fun customTemplateFromImageAndColorMenu() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            // Eine „Samsung-Vorlage“ als Bild: liniert mit rotem Rand
+            val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+            val png = File(ctx.cacheDir, "vorlage_test.png")
+            val bmp = android.graphics.Bitmap.createBitmap(720, 1018, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(bmp).apply {
+                drawColor(0xFFFFFDF5.toInt())
+                val p = android.graphics.Paint().apply { color = 0xFF9DB4D6.toInt(); strokeWidth = 2f }
+                var y = 80f; while (y < 1018f) { drawLine(0f, y, 720f, y, p); y += 30f }
+                p.color = 0xFFE57373.toInt(); drawLine(70f, 0f, 70f, 1018f, p)
+            }
+            png.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            var ok = false
+            scenario.onActivity { kotlinx.coroutines.runBlocking { ok = vm.importTemplate(android.net.Uri.fromFile(png)) } }
+            settle(4)
+            assertTrue("Vorlage importiert", ok)
+            assertEquals(1, vm.customTemplates.size)
+            assertNotNull(vm.customTemplate)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)); settle(4)
+            compose.onRoot().captureRoboImage("build/screens/25_eigene_vorlage.png")
+            compose.onNodeWithContentDescription("Seite").performClick(); settle(6)
+            compose.onRoot().captureRoboImage("build/screens/26_menue_seite_eigene.png")
+            compose.onNodeWithContentDescription("Seite").performClick(); settle(6)
+            // Eingebaute Vorlage wählen hebt die eigene auf
+            scenario.step { vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.LINES) }
+            assertEquals(null, vm.customTemplate)
+            // Farb-Menü: Spektrum-Reiter
+            compose.onNodeWithTag("farbMenue").performClick(); settle(6)
+            compose.onRoot().captureRoboImage("build/screens/27_farbmenue.png")
+            compose.onNodeWithContentDescription("Spektrum").performClick(); settle(6)
+            compose.onRoot().captureRoboImage("build/screens/28_farbmenue_spektrum.png")
+            scenario.step { vm.deleteCustomTemplate(vm.customTemplates.single()) }
+            assertEquals(0, vm.customTemplates.size)
         }
     }
 

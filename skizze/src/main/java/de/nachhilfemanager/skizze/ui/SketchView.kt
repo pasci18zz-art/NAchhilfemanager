@@ -103,6 +103,11 @@ class SketchView(context: Context) : View(context) {
 
     var background = PageBackground.GRID
         set(value) { field = value; invalidate() }
+    /** Eigene Seitenvorlage (Bild), überdeckt die eingebaute Vorlage. */
+    var templateBitmap: android.graphics.Bitmap? = null
+        set(value) { if (field !== value) { field = value; invalidate() } }
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
     /** Papierfarbe der Seiten. */
     var pageColor = 0xFFFFFFFF.toInt()
         set(value) { field = value; pagePaint.color = value; invalidate() }
@@ -697,7 +702,12 @@ class SketchView(context: Context) : View(context) {
             }
             canvas.save()
             canvas.clipRect(offsetX, top, offsetX + w, top + onePageH * sc)
-            drawTemplate(canvas, sc, top)
+            val tpl = templateBitmap
+            if (tpl != null) {
+                canvas.drawBitmap(tpl, null, RectF(offsetX, top, offsetX + w, top + onePageH * sc), bitmapPaint)
+            } else {
+                drawTemplate(canvas, sc, top)
+            }
             canvas.restore()
         }
         if (showAddPage) {

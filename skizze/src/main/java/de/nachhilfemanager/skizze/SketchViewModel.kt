@@ -30,6 +30,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.graphics.Bitmap
+import de.nachhilfemanager.skizze.export.TemplateImport
 import kotlin.math.roundToInt
 
 /** Gespeicherte Stift-Kombination (wie die Favoriten in Samsung Notes). */
@@ -492,7 +494,72 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         update(config.copy(tool = Tool.PEN, penType = f.pen, penColor = f.color, penSize = f.size))
     }
 
-    fun selectBackground(b: PageBackground) { background = b; prefs.edit().putInt("hintergrund", b.ordinal).apply() }
+    fun selectBackground(b: PageBackground) {
+        background = b
+        prefs.edit().putInt("hintergrund", b.ordinal).apply()
+        selectCustomTemplate(null)
+    }
+
+    // --- Eigene Seitenvorlagen (Bild oder PDF, z. B. aus Samsung Notes als PDF geteilt) ------
+
+    private val templateDir = File(app.filesDir, "vorlagen").apply { mkdirs() }
+
+    /** Dateinamen der eigenen Vorlagen (neueste zuletzt). */
+    var customTemplates by mutableStateOf(listTemplates())
+        private set
+
+    /** Gewählte eigene Vorlage (überdeckt die eingebaute Vorlage) oder null. */
+    var customTemplate by mutableStateOf(prefs.getString("eigeneVorlage", null)?.takeIf { File(templateDir, it).exists() })
+        private set
+
+    /** Bild der gewählten eigenen Vorlage für die Zeichenfläche. */
+    var templateBitmap by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** Kleine Vorschaubilder der eigenen Vorlagen. */
+    var templateThumbs by mutableStateOf<Map<String, Bitmap>>(emptyMap())
+        private set
+
+    init {
+        viewModelScope.launch {
+            val thumbs = withContext(Dispatchers.IO) { customTemplates.associateWith { TemplateImport.thumbnail(File(templateDir, it)) } }
+            templateThumbs = thumbs.filterValues { it != null }.mapValues { it.value!! }
+            customTemplate?.let { name -> templateBitmap = withContext(Dispatchers.IO) { TemplateImport.load(File(templateDir, name)) } }
+        }
+    }
+
+    private fun listTemplates(): List<String> =
+        templateDir.listFiles()?.filter { it.name.endsWith(".png") }?.sortedBy { it.lastModified() }?.map { it.name }.orEmpty()
+
+    fun selectCustomTemplate(name: String?) {
+        customTemplate = name
+        prefs.edit().putString("eigeneVorlage", name).apply()
+        templateBitmap = null
+        if (name != null) viewModelScope.launch {
+            templateBitmap = withContext(Dispatchers.IO) { TemplateImport.load(File(templateDir, name)) }
+        }
+    }
+
+    /** Bild oder PDF (erste Seite) als eigene Vorlage übernehmen und gleich benutzen. */
+    suspend fun importTemplate(uri: android.net.Uri, format: PageFormat = document.format): Boolean {
+        val name = "vorlage_${System.currentTimeMillis()}.png"
+        val file = File(templateDir, name)
+        val ok = withContext(Dispatchers.IO) {
+            runCatching { TemplateImport.import(getApplication(), uri, file, format) }.getOrDefault(false)
+        }
+        if (!ok) return false
+        customTemplates = listTemplates()
+        withContext(Dispatchers.IO) { TemplateImport.thumbnail(file) }?.let { templateThumbs = templateThumbs + (name to it) }
+        selectCustomTemplate(name)
+        return true
+    }
+
+    fun deleteCustomTemplate(name: String) {
+        File(templateDir, name).delete()
+        if (customTemplate == name) selectCustomTemplate(null)
+        customTemplates = listTemplates()
+        templateThumbs = templateThumbs - name
+    }
 
     fun hideNotesHint() { showNotesHint = false; prefs.edit().putBoolean("hinweisNotes", false).apply() }
     fun changeShowNotesHint(v: Boolean) { showNotesHint = v; prefs.edit().putBoolean("hinweisNotes", v).apply() }
@@ -586,7 +653,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         val copy = exportCopy()
         val mark = markShapes
         val paper = pageColor
-        val template = if (exportTemplate) background else null
+        val template = if (exportTemplate && customTemplate == null) background else null
         return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, template) }
     }
 

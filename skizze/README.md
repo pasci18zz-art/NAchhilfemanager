@@ -21,7 +21,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.4.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.5.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -40,7 +40,7 @@ Werkzeug-Menüs nach oben.
 | Gruppe | Inhalt |
 |---|---|
 | Werkzeuge | Stift · Textmarker · Radierer · Auswahl · **Formen** |
-| Farben | **vier feste Farben**, die du selbst festlegst (ausgewählte Farbe nochmal antippen oder lange drücken), dazu das **Farb-Menü** mit Farbsätzen, Spektrum, Pipette und eigenen Farben |
+| Farben | **vier feste Farben**, die du selbst festlegst (ausgewählte Farbe nochmal antippen oder lange drücken), dazu das **Farb-Menü**: Reiter „Farbfelder“ (drei Farbsätze zum Wischen) und „Spektrum“, aktuelle Farbe mit Farbcode, „Speichern“ für eigene Farben, Pipette |
 | Stärken | **drei feste Stärken**; die ausgewählte nochmal antippen stellt sie ein (0–100), der Wert bleibt gespeichert |
 | Verlauf | Rückgängig · Wiederholen |
 | Zusatz | **Schrift-Assistent (A)** · **Schreibfeld** · **Laserpointer** · **Zoom-Sperre** |
@@ -101,6 +101,10 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
   durchgehende Seite, die beim Weiterschreiben unten von selbst wächst).
 - **12 Seitenvorlagen:** Leer, Kariert, Liniert, Punkte, Kariert fein, Liniert eng, Mit Rand, Cornell,
   Notenlinien, Millimeter, Iso-Punkte, Checkliste. Die Vorlage ist nur Hilfe in dieser App.
+- **Eigene Vorlagen:** Im Seiten-Menü unter „Eigene Vorlagen“ → „Hinzufügen“ ein Bild oder eine PDF wählen
+  (erste Seite). So kommen auch **Vorlagen aus Samsung Notes** herein: dort eine leere Seite mit der Vorlage
+  als PDF teilen und hier hinzufügen. Lange drücken entfernt eine eigene Vorlage. Eigene Vorlagen sind nur
+  in dieser App sichtbar und werden nicht nach Samsung Notes übertragen.
 - **Papierfarbe:** sechs helle Farben. Sie wird auch an Samsung Notes übergeben.
 - **Vorlage mitnehmen** (Einstellungen, Standard an): Kariert, liniert, Rand, Cornell, Millimeter und
   Notenlinien kommen als dünne, helle Hilfslinien nach Samsung Notes, je Richtung **ein** Strich, damit

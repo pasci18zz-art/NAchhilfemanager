@@ -116,6 +116,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.graphics.TransformOrigin
 import android.view.SurfaceView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
@@ -162,6 +166,12 @@ fun SketchScreen(
     var pendingFormat by remember { mutableStateOf<PageFormat?>(null) }
     var showHelp by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
+    val pickTemplate = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) uiScope.launch {
+            if (!vm.importTemplate(uri)) snackbar.showSnackbar("Diese Datei lässt sich nicht als Vorlage öffnen")
+        }
+    }
     var presetIndex by remember { mutableStateOf(0) }
     var slotIndex by remember { mutableStateOf<Int?>(null) }
     var confirmRemovePage by remember { mutableStateOf(false) }
@@ -284,6 +294,7 @@ fun SketchScreen(
                         v.config = vm.config
                         v.pageColor = vm.pageColor
                         v.background = vm.background
+                        v.templateBitmap = vm.templateBitmap
                         v.darkSurroundings = dark
                         val version = vm.version
                         if (version != seenVersion[0]) {
@@ -356,7 +367,7 @@ fun SketchScreen(
                 Panel.SHAPES -> 380.dp
                 Panel.LASER -> 300.dp
                 Panel.PRESET -> 320.dp
-                Panel.COLORS -> 372.dp
+                Panel.COLORS -> 392.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
@@ -402,6 +413,7 @@ fun SketchScreen(
                                 vm,
                                 onFormat = { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) },
                                 onRemoveLastPage = ::removeLastPage,
+                                onAddTemplate = { pickTemplate.launch(arrayOf("image/*", "application/pdf")) },
                             )
                         }
                     }

@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -52,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -676,13 +679,13 @@ fun LaserPanel(vm: SketchViewModel) {
 
 /** Seiteneinstellungen: Hintergrund und Format. */
 @Composable
-fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastPage: () -> Unit) {
+fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastPage: () -> Unit, onAddTemplate: () -> Unit) {
     PanelCard(392.dp, Modifier.testTag("menue_seite")) {
-        SectionLabel("Seitenvorlage (nur in dieser App)")
+        SectionLabel("Seitenvorlage")
         PageBackground.entries.chunked(6).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 row.forEach { bg ->
-                    val sel = vm.background == bg
+                    val sel = vm.background == bg && vm.customTemplate == null
                     val ring by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, tween(200), label = "vorlage")
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -702,6 +705,31 @@ fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastP
                 }
             }
         }
+        SectionLabel("Eigene Vorlagen")
+        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.Top) {
+            vm.customTemplates.forEach { name -> CustomTemplateTile(vm, name) }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onAddTemplate)
+                    .padding(vertical = 4.dp)
+                    .semantics { contentDescription = "Vorlage hinzufügen" },
+            ) {
+                Box(
+                    Modifier.width(40.dp).height(54.dp).clip(RoundedCornerShape(5.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(5.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Add, null, Modifier.size(20.dp)) }
+                Text("Hinzufügen", fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text(
+            "Bild oder PDF (erste Seite). Samsung-Notes-Vorlagen: leere Seite mit Vorlage in Samsung Notes als PDF teilen " +
+                "und hier hinzufügen. Eigene Vorlagen bleiben in dieser App. Lange drücken entfernt eine Vorlage.",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+        )
         SectionLabel("Papierfarbe")
         Row { SketchViewModel.PAPER_COLORS.forEach { pc -> Swatch(Color(pc), pc == vm.pageColor, size = 26.dp) { vm.selectPageColor(pc) } } }
         SectionLabel("Seitenstil")
@@ -717,6 +745,36 @@ fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastP
             Spacer(Modifier.width(8.dp))
             PanelButton("+ Seite", onClick = vm::addPage)
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CustomTemplateTile(vm: SketchViewModel, name: String) {
+    val sel = vm.customTemplate == name
+    val ring by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, tween(200), label = "eigeneVorlage")
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .combinedClickable(onClick = { vm.selectCustomTemplate(name) }, onLongClick = { vm.deleteCustomTemplate(name) })
+            .padding(vertical = 4.dp)
+            .semantics { contentDescription = "Eigene Vorlage" },
+    ) {
+        Box(
+            Modifier.width(40.dp).height(54.dp).clip(RoundedCornerShape(5.dp))
+                .border(if (sel) 2.dp else 1.dp, ring, RoundedCornerShape(5.dp))
+                .background(Color(vm.pageColor)),
+        ) {
+            vm.templateThumbs[name]?.let { bmp ->
+                androidx.compose.foundation.Image(
+                    bmp.asImageBitmap(), null, Modifier.fillMaxSize(),
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                )
+            }
+        }
+        Text("Eigene", fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -770,7 +828,8 @@ fun PresetPanel(vm: SketchViewModel, index: Int) {
 }
 
 /**
- * Farb-Menü (Dropdown neben den vier festen Farben): Farbsätze, Spektrum, Pipette und eigene gespeicherte Farben.
+ * Farb-Menü (Dropdown neben den vier festen Farben) im One-UI-Stil: Reiter „Farbfelder“ und „Spektrum“,
+ * Vorschau der aktuellen Farbe mit Farbcode, eigene gespeicherte Farben und die Pipette.
  * Mit [slot] ersetzt die gewählte Farbe diesen Platz der Leiste, sonst wird sie nur benutzt.
  */
 @Composable
@@ -783,27 +842,135 @@ fun ColorsPanel(vm: SketchViewModel, slot: Int?, onPick: () -> Unit) {
         else -> c.penColor
     }
     val onColor: (Int) -> Unit = { col -> if (slot != null) vm.setSlot(slot, col) else vm.quickColor(col) }
-    PanelCard(372.dp, Modifier.testTag("menue_farben")) {
-        Text(if (slot != null) "Farbe ${slot + 1} festlegen" else "Farben", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-        ColorSets(vm, current, onColor, onPick)
-        SectionLabel("Eigene Farben")
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            vm.customColors.forEach { col ->
-                CustomSwatch(col, (col and 0xFFFFFF) == (current and 0xFFFFFF), onClick = { onColor(col) }, onLongClick = { vm.removeCustomColor(col) })
+    var tab by remember { mutableIntStateOf(0) }
+    val sets = SketchViewModel.COLOR_SETS
+    PanelCard(392.dp, Modifier.testTag("menue_farben")) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(if (slot != null) "Farbe ${slot + 1} festlegen" else "Farben", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                if (slot != null) Text("Ersetzt diesen Platz in der Leiste", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Box(
-                Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                    .clickable { vm.addCustomColor(current) }
-                    .semantics { contentDescription = "Aktuelle Farbe speichern" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)) }
+            PipetteButton(onPick)
         }
-        if (vm.customColors.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        Segmented(listOf("Farbfelder", "Spektrum"), tab) { tab = it }
+        Spacer(Modifier.height(14.dp))
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(ONE_UI_MEDIUM, easing = OneUiEasing)) { it * dir / 4 } + fadeIn(tween(ONE_UI_SHORT))) togetherWith
+                    (slideOutHorizontally(tween(ONE_UI_SHORT, easing = OneUiEasing)) { -it * dir / 4 } + fadeOut(tween(140)))
+            },
+            label = "farbreiter",
+        ) { t ->
+            if (t == 0) {
+                Column {
+                    val set = vm.colorSet
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        SmallArrow(Icons.Rounded.ChevronLeft, "Vorheriger Farbsatz", set > 0) { vm.selectColorSet(set - 1) }
+                        Spacer(Modifier.weight(1f))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(sets[set].first, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.padding(top = 4.dp)) {
+                                sets.indices.forEach { i ->
+                                    val dot by animateDpAsState(if (i == set) 16.dp else 6.dp, tween(220, easing = OneUiEasing), label = "punkt")
+                                    Box(
+                                        Modifier.padding(horizontal = 2.dp).height(6.dp).width(dot).clip(CircleShape)
+                                            .background(if (i == set) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        SmallArrow(Icons.Rounded.ChevronRight, "Nächster Farbsatz", set < sets.size - 1) { vm.selectColorSet(set + 1) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    AnimatedContent(
+                        targetState = set,
+                        transitionSpec = {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(tween(260, easing = OneUiEasing)) { it * dir / 3 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(260, easing = OneUiEasing)) { -it * dir / 3 } + fadeOut(tween(160)))
+                        },
+                        label = "farbsatz",
+                        modifier = Modifier.pointerInput(set) {
+                            var dx = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dx = 0f },
+                                onDragEnd = {
+                                    if (dx < -60f && set < sets.size - 1) vm.selectColorSet(set + 1)
+                                    if (dx > 60f && set > 0) vm.selectColorSet(set - 1)
+                                },
+                            ) { _, amount -> dx += amount }
+                        },
+                    ) { sIndex ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sets[sIndex].second.chunked(8).forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    row.forEach { col -> SwatchCell(col, (col and 0xFFFFFF) == (current and 0xFFFFFF)) { onColor(col) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxWidth()) { SpectrumPicker(current, onColor) }
+            }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 14.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        // Aktuelle Farbe mit Farbcode; „Speichern“ legt sie bei den eigenen Farben ab
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            val shown by animateColorAsState(Color(current), tween(ONE_UI_SHORT), label = "aktuell")
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(shown)
+                    .border(0.8.dp, Color.Black.copy(alpha = 0.15f), CircleShape),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Aktuelle Farbe", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("#%06X".format(current and 0xFFFFFF), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            val saved = (current or 0xFF000000.toInt()) in vm.customColors
+            PanelButton(if (saved) "Gespeichert" else "Speichern", enabled = !saved) { vm.addCustomColor(current) }
+        }
+        SectionLabel("Eigene Farben")
+        if (vm.customColors.isEmpty()) {
+            Text(
+                "Noch keine. „Speichern“ legt die aktuelle Farbe hier ab.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                vm.customColors.forEach { col ->
+                    CustomSwatch(col, (col and 0xFFFFFF) == (current and 0xFFFFFF), onClick = { onColor(col) }, onLongClick = { vm.removeCustomColor(col) })
+                }
+            }
             Text("Lange drücken entfernt eine eigene Farbe.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
+    }
+}
+
+/** Großes Farbfeld mit Ring und Häkchen, wenn ausgewählt (One-UI-Farbauswahl). */
+@Composable
+private fun SwatchCell(color: Int, selected: Boolean, onClick: () -> Unit) {
+    val ring by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0f),
+        tween(ONE_UI_SHORT, easing = OneUiEasing), label = "feldring",
+    )
+    val inner by animateDpAsState(if (selected) 28.dp else 34.dp, tween(ONE_UI_SHORT, easing = OneUiEasing), label = "feldgroesse")
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .border(2.dp, ring, CircleShape)
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = "Farbe" },
+        contentAlignment = Alignment.Center,
+    ) {
+        val c = Color(color)
+        Box(Modifier.size(inner).clip(CircleShape).background(c).border(0.8.dp, Color.Black.copy(alpha = 0.12f), CircleShape))
+        if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = if (c.luminanceApprox() > 0.6f) Color.Black else Color.White)
     }
 }
 
