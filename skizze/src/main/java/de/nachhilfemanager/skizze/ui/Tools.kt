@@ -58,6 +58,14 @@ data class ToolConfig(
     val laserColor: Int = 0xFFFF3B30.toInt(),
     /** Einfaches Schreibfeld offen: Antippen der Seite setzt die Schreibposition. */
     val padActive: Boolean = false,
+    /** Textmarker zieht gerade Linien (wie „Gerade Linien“ beim Samsung-Textmarker). */
+    val highlighterStraight: Boolean = false,
+    /** Pipette aktiv: Antippen eines Elements übernimmt seine Farbe. */
+    val pickColor: Boolean = false,
+    /** Schnelles Schreiben: Strich direkt in den Bildschirmpuffer, mit Vorhersage der Stiftbewegung. */
+    val fastInk: Boolean = true,
+    /** Stiftvorschau: schwebt der S Pen über der Seite, zeigt ein Kreis Größe und Farbe. */
+    val hoverPreview: Boolean = true,
 )
 
 /** Was ausgewählt ist – für die Aktionsleiste über der Auswahl. Koordinaten in px der Zeichenfläche. */

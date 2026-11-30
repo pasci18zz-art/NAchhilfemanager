@@ -79,20 +79,50 @@ object ItemRender {
             PenType.TEXTMARKER -> listOf(
                 RStroke(pts, s.size, if ((s.color ushr 24) == 0xFF) withAlpha(s.color, HIGHLIGHT_ALPHA) else s.color, RKind.MARKER),
             )
-            PenType.FUELLER -> widthPieces(s, pts) { p, _ -> fuellerWidth(s.size, p) }
-            PenType.PINSEL -> widthPieces(s, pts) { p, t -> pinselWidth(s.size, p, t) }
+            PenType.FUELLER -> pressureWidths(s, pts) { p, _ -> fuellerWidth(s.size, p) }
+            PenType.PINSEL -> pressureWidths(s, pts) { p, t -> pinselWidth(s.size, p, t) }
+            PenType.KALLIGRAFIE -> if (pts.size < 4) listOf(RStroke(pts, s.size, s.color, RKind.PEN))
+            else widthPieces(s, pts, calligraphyWidths(pts, s.size))
         }
+    }
+
+    /** Neigung der flachen Kalligrafie-Spitze (45°, von links unten nach rechts oben). */
+    private const val NIB_ANGLE = (-PI / 4).toFloat()
+
+    /** Kalligrafie: Breite aus der Richtung; quer zur Spitze breit, entlang der Spitze schmal. */
+    fun calligraphyWidth(size: Float, dx: Float, dy: Float): Float {
+        if (dx == 0f && dy == 0f) return size * 0.6f
+        val a = kotlin.math.atan2(dy, dx) - NIB_ANGLE
+        return size * (0.18f + 0.82f * abs(kotlin.math.sin(a)))
+    }
+
+    /** Breiten je Punkt, über die Nachbarn gemittelt, damit Richtungswechsel nicht springen. */
+    fun calligraphyWidths(pts: FloatArray, size: Float): FloatArray {
+        val n = pts.size / 2
+        val raw = FloatArray(n) {
+            val a = max(0, it - 2); val b = min(n - 1, it + 2)
+            calligraphyWidth(size, pts[2 * b] - pts[2 * a], pts[2 * b + 1] - pts[2 * a + 1])
+        }
+        return FloatArray(n) {
+            var sum = 0f; var c = 0
+            for (k in max(0, it - 3)..min(n - 1, it + 3)) { sum += raw[k]; c++ }
+            sum / c
+        }
+    }
+
+    private fun pressureWidths(s: InkItem, pts: FloatArray, widthAt: (Float, Float) -> Float): List<RStroke> {
+        val pr = s.pressures
+        val n = pts.size / 2
+        if (pr == null || pr.size != s.pointCount || n < 2) return listOf(RStroke(pts, s.size, s.color, RKind.PEN))
+        return widthPieces(s, pts, FloatArray(n) { widthAt(pr[it], it / (n - 1f)) })
     }
 
     /**
      * Druckbreite: Samsungs Stift kennt keine Druckbreite. Der Strich wird daher in Stücke mit je eigener Breite
      * geteilt (neues Stück, sobald sich die Breite um mehr als 12 % und 0,3 Einheiten ändert) – wie bei drawconvert.
      */
-    private fun widthPieces(s: InkItem, pts: FloatArray, widthAt: (Float, Float) -> Float): List<RStroke> {
-        val pr = s.pressures
+    private fun widthPieces(s: InkItem, pts: FloatArray, w: FloatArray): List<RStroke> {
         val n = pts.size / 2
-        if (pr == null || pr.size != s.pointCount || n < 2) return listOf(RStroke(pts, s.size, s.color, RKind.PEN))
-        val w = FloatArray(n) { widthAt(pr[it], it / (n - 1f)) }
         val out = ArrayList<RStroke>()
         var a = 0
         while (a < n - 1) {

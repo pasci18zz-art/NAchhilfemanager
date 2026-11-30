@@ -328,4 +328,13 @@ class SdocxWriterTest {
         File(dir, "kotlin-stored.sdocx").writeBytes(build(fixedIds).storedBytes())
         File(dir, "kotlin.sdocx").writeBytes(build().deflatedBytes())
     }
+
+    @Test
+    fun severalPagesBecomeSeparatePagesPlusBlankPage() {
+        val strokes = sampleStrokes()
+        val built = SdocxWriter.buildPages("Mehrere Seiten", 720, 1018, 0xFFFFF8E7.toInt(), listOf(strokes, emptyList(), strokes), ids = uniqueIds())
+        assertEquals(4, built.entries.count { it.name.endsWith(".page") })
+        val info = built.entries.first { it.name == "pageIdInfo.dat" }.data
+        assertEquals(4, (info[32].toInt() and 0xFF) or ((info[33].toInt() and 0xFF) shl 8))
+    }
 }

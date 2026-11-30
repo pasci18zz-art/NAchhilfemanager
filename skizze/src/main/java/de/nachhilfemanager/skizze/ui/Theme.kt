@@ -45,3 +45,13 @@ private val DarkColors = darkColorScheme(
 fun SkizzeTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
 }
+
+/**
+ * Bewegungskurve im One-UI-Stil: schnell anlaufen, dann sanft auslaufen (Samsungs Bewegungsrichtlinien:
+ * „beschleunigt schnell und bremst allmählich“, 100–500 ms).
+ */
+val OneUiEasing = androidx.compose.animation.core.CubicBezierEasing(0.33f, 0f, 0.1f, 1f)
+
+/** Kurze Dauer für Pop-ups und Auswahlwechsel. */
+const val ONE_UI_SHORT = 220
+const val ONE_UI_MEDIUM = 320

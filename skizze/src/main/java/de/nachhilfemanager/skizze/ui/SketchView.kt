@@ -15,6 +15,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import androidx.input.motionprediction.MotionEventPredictor
 import de.nachhilfemanager.skizze.model.Affine
 import de.nachhilfemanager.skizze.model.FloatList
 import de.nachhilfemanager.skizze.model.HandwritingCleanup
@@ -22,6 +23,7 @@ import de.nachhilfemanager.skizze.model.InkItem
 import de.nachhilfemanager.skizze.model.Item
 import de.nachhilfemanager.skizze.model.ItemRender
 import de.nachhilfemanager.skizze.model.PageBackground
+import de.nachhilfemanager.skizze.model.PageStyle
 import de.nachhilfemanager.skizze.model.PenType
 import de.nachhilfemanager.skizze.model.RFill
 import de.nachhilfemanager.skizze.model.RKind
@@ -37,6 +39,7 @@ import java.util.IdentityHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
@@ -58,7 +61,16 @@ class SketchView(context: Context) : View(context) {
         /** Eine Bearbeitung ist abgeschlossen – Stand für Rückgängig sichern und speichern. */
         fun onEdited()
         fun onSelectionChanged(info: SelectionInfo?)
+        /** Pipette: Farbe eines angetippten Elements. */
+        fun onColorPicked(color: Int) {}
+        /** „Seite hinzufügen“ unter der letzten Seite angetippt. */
+        fun onAddPage() {}
     }
+
+    /** Schnelles Schreiben (Front Buffer); null, wenn das Gerät es nicht kann. */
+    var wetInk: WetInk? = null
+
+    private val predictor: MotionEventPredictor? = runCatching { MotionEventPredictor.newInstance(this) }.getOrNull()
 
     var listener: Listener? = null
 
@@ -78,6 +90,7 @@ class SketchView(context: Context) : View(context) {
             val old = field
             field = value
             if (toolChanged) {
+                flushWet()
                 finishAutoAlignLine()
                 clearSelectionInternal()
                 notifySelection()
@@ -88,6 +101,9 @@ class SketchView(context: Context) : View(context) {
 
     var background = PageBackground.GRID
         set(value) { field = value; invalidate() }
+    /** Papierfarbe der Seiten. */
+    var pageColor = 0xFFFFFFFF.toInt()
+        set(value) { field = value; pagePaint.color = value; invalidate() }
     var darkSurroundings = false
         set(value) { field = value; invalidate() }
 
@@ -110,7 +126,12 @@ class SketchView(context: Context) : View(context) {
     private var offsetY = 0f
     private var fitPending = true
     private val pageW get() = document.format.width.toFloat()
-    private val pageH get() = document.format.height.toFloat()
+    /** Höhe aller Seiten zusammen (Seiteneinheiten). */
+    private val pageH get() = document.sheetHeight
+    private val onePageH get() = document.format.height.toFloat()
+    /** „Seite hinzufügen“ unter der letzten Seite (nur bei einzelnen Seiten). */
+    private val showAddPage get() = document.pageStyle == PageStyle.PAGES && !config.readMode && document.pageCount < SketchDocument.MAX_PAGES
+    private val addPageSpace get() = if (showAddPage) 76f * density else 0f
 
     // Darstellung
     private class Rendered(val strokes: List<RStroke>, val paths: List<Path>, val fills: List<Pair<RFill, Path>>, val bounds: FloatArray)
@@ -130,6 +151,12 @@ class SketchView(context: Context) : View(context) {
     }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val addPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val addText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 14f * resources.displayMetrics.density; textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+    }
+    private val hoverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val accent = 0xFF3E7BFA.toInt()
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.4f * density; color = accent
@@ -158,7 +185,7 @@ class SketchView(context: Context) : View(context) {
     private val caretPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
 
     // Eingabe
-    private enum class Mode { NONE, DRAW, HOLD, SHAPE, ERASE, LASSO, TRANSFORM, HANDLE, NAVIGATE, LASER, CARET, IGNORE }
+    private enum class Mode { NONE, DRAW, HOLD, SHAPE, ERASE, LASSO, TRANSFORM, HANDLE, NAVIGATE, LASER, CARET, PICK, BUTTON, IGNORE }
     private var mode = Mode.NONE
     private var activePointerId = -1
     private var drawPen = PenType.STIFT
@@ -167,6 +194,15 @@ class SketchView(context: Context) : View(context) {
     private var drawStylus = true
     private val activePoints = FloatList()
     private val activePressures = FloatList()
+    /** Der aktuelle Strich geht in den schnellen Puffer; so viele Punkte sind schon dort. */
+    private var wetStroke = false
+    private var wetSent = 0
+    private val clearWet = Runnable { wetInk?.clear() }
+
+    // Schwebender S Pen (Stiftvorschau)
+    private var hoverX = -1f
+    private var hoverY = -1f
+    private var hoverErase = false
     private var holdShape: ShapeItem? = null
     private var shapeStartX = 0f
     private var shapeStartY = 0f
@@ -259,7 +295,8 @@ class SketchView(context: Context) : View(context) {
         if (editShapeId != null && editShapeId !in ids) editShapeId = null
         alignLineIds.retainAll(ids)
         nodeDirty = true
-        if (formatChanged) { fitPending = true; requestFit() }
+        flushWet()
+        if (formatChanged) { fitPending = true; requestFit() } else if (width > 0) clampOffset()
         invalidate()
     }
 
@@ -482,13 +519,14 @@ class SketchView(context: Context) : View(context) {
         val availW = width - 2 * marginPx
         val availH = height - paddingTopPx - paddingBottomPx - 2 * marginPx
         if (availW <= 0 || availH <= 0) return
-        val newFit = min(availW / pageW, availH / pageH)
+        val newFit = min(availW / pageW, availH / onePageH)
         if (fitPending) {
             fitScale = newFit
             zoom = 1f
             offsetX = (width - pageW * scale) / 2f
-            offsetY = paddingTopPx + marginPx + (availH - pageH * scale) / 2f
+            offsetY = paddingTopPx + marginPx + max(0f, (availH - pageH * scale - addPageSpace) / 2f)
             fitPending = false
+            clampOffset()
         } else {
             fitScale = newFit
             clampOffset()
@@ -508,7 +546,7 @@ class SketchView(context: Context) : View(context) {
     }
 
     private fun clampOffset() {
-        val w = pageW * scale; val h = pageH * scale
+        val w = pageW * scale; val h = pageH * scale + addPageSpace
         val top = paddingTopPx + marginPx
         val bottom = height - paddingBottomPx - marginPx
         offsetX = if (w <= width - 2 * marginPx) (width - w) / 2f else offsetX.coerceIn(width - marginPx - w, marginPx)
@@ -516,6 +554,7 @@ class SketchView(context: Context) : View(context) {
     }
 
     private fun viewportChanged() {
+        flushWet()
         if (selected.isNotEmpty()) notifySelection()
         invalidate()
     }
@@ -565,10 +604,7 @@ class SketchView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), surroundPaint)
         if (fitPending) applyFit()
         val sc = scale
-        val w = pageW * sc; val h = pageH * sc
-        canvas.drawRect(offsetX, offsetY, offsetX + w, offsetY + h, shadowPaint)
-        canvas.drawRect(offsetX, offsetY, offsetX + w, offsetY + h, pagePaint)
-        drawBackground(canvas, sc)
+        drawPages(canvas, sc)
 
         // Elemente, die gerade live bearbeitet werden, zeichnen wir gesondert obenauf
         val live: Set<Long> = when (mode) {
@@ -581,6 +617,10 @@ class SketchView(context: Context) : View(context) {
         canvas.translate(offsetX, offsetY)
         canvas.scale(sc, sc)
         canvas.clipRect(0f, 0f, pageW, pageH)
+        // Einzelne Seiten: nichts in die Lücken zwischen den Seiten zeichnen
+        if (document.gap > 0f) for (k in 0 until document.pageCount - 1) {
+            canvas.clipOutRect(0f, document.pageTop(k) + onePageH, pageW, document.pageTop(k + 1))
+        }
         drawGuides(canvas)
         val staticItems = if (live.isEmpty()) document.items else document.items.filter { it.id !in live }
         if (canvas.isHardwareAccelerated) {
@@ -625,8 +665,117 @@ class SketchView(context: Context) : View(context) {
             canvas.drawCircle(eraserX, eraserY, r, eraserPaint)
         }
         drawLaser(canvas)
+        drawHover(canvas)
     }
 
+    /** Seiten mit Schatten, Papierfarbe und Vorlage; darunter „Seite hinzufügen“. */
+    private fun drawPages(canvas: Canvas, sc: Float) {
+        val w = pageW * sc
+        val step = (onePageH + document.gap) * sc
+        val single = document.pageStyle == PageStyle.PAGES
+        val first = max(0, floor(-offsetY / step).toInt())
+        val last = min(document.pageCount - 1, floor((height - offsetY) / step).toInt())
+        if (!single) {
+            val top = offsetY; val bottom = offsetY + pageH * sc
+            canvas.drawRect(offsetX, top, offsetX + w, bottom, shadowPaint)
+            canvas.drawRect(offsetX, top, offsetX + w, bottom, pagePaint)
+        }
+        for (k in first..last) {
+            val top = offsetY + document.pageTop(k) * sc
+            if (single) {
+                canvas.drawRect(offsetX, top, offsetX + w, top + onePageH * sc, shadowPaint)
+                canvas.drawRect(offsetX, top, offsetX + w, top + onePageH * sc, pagePaint)
+            }
+            canvas.save()
+            canvas.clipRect(offsetX, top, offsetX + w, top + onePageH * sc)
+            drawTemplate(canvas, sc, top)
+            canvas.restore()
+        }
+        if (showAddPage) {
+            val r = addPageRect()
+            if (r.bottom > 0 && r.top < height) {
+                addPaint.color = if (darkSurroundings) 0xFF2A2D35.toInt() else 0xFFFFFFFF.toInt()
+                canvas.drawRoundRect(r, r.height() / 2, r.height() / 2, shadowPaint)
+                canvas.drawRoundRect(r, r.height() / 2, r.height() / 2, addPaint)
+                addText.color = if (darkSurroundings) 0xFFE3E3E3.toInt() else 0xFF2B2B2B.toInt()
+                val cx = r.centerX(); val cy = r.centerY()
+                val plus = 6f * density
+                val px0 = r.left + 22f * density
+                addText.strokeWidth = 2f * density
+                addText.style = Paint.Style.STROKE
+                canvas.drawLine(px0 - plus, cy, px0 + plus, cy, addText)
+                canvas.drawLine(px0, cy - plus, px0, cy + plus, addText)
+                addText.style = Paint.Style.FILL
+                canvas.drawText("Seite hinzufügen", cx + 10f * density, cy + addText.textSize * 0.35f, addText)
+            }
+        }
+    }
+
+    private fun addPageRect(): RectF {
+        val cx = offsetX + pageW * scale / 2f
+        val top = offsetY + pageH * scale + 18f * density
+        val hw = 92f * density
+        return RectF(cx - hw, top, cx + hw, top + 44f * density)
+    }
+
+    /** Stiftvorschau: Kreis in Größe und Farbe des Werkzeugs, solange der S Pen über der Seite schwebt. */
+    private fun drawHover(canvas: Canvas) {
+        if (hoverX < 0 || mode != Mode.NONE || config.readMode) return
+        val x = hoverX; val y = hoverY
+        if (config.pickColor) {
+            hoverPaint.color = 0xFF2B2B2B.toInt(); hoverPaint.strokeWidth = 1.5f * density
+            val r = 12f * density
+            canvas.drawCircle(x, y, r, hoverPaint)
+            canvas.drawLine(x - r - 4f * density, y, x - r * 0.4f, y, hoverPaint)
+            canvas.drawLine(x + r * 0.4f, y, x + r + 4f * density, y, hoverPaint)
+            canvas.drawLine(x, y - r - 4f * density, x, y - r * 0.4f, hoverPaint)
+            canvas.drawLine(x, y + r * 0.4f, x, y + r + 4f * density, hoverPaint)
+            return
+        }
+        if (!config.hoverPreview) return
+        val tool = if (hoverErase) Tool.ERASER else config.tool
+        when (tool) {
+            Tool.PEN, Tool.HIGHLIGHTER -> {
+                if (config.padActive) return
+                val hl = tool == Tool.HIGHLIGHTER
+                val size = if (hl) config.highlighterSize else config.penSize
+                val r = max(2.5f * density, size * scale / 2f)
+                fillPaint.color = if (hl) ItemRender.withAlpha(config.highlighterColor, config.highlighterAlpha) else config.penColor
+                canvas.drawCircle(x, y, r, fillPaint)
+                hoverPaint.color = 0xB3FFFFFF.toInt(); hoverPaint.strokeWidth = 1f * density
+                canvas.drawCircle(x, y, r + 0.5f * density, hoverPaint)
+                hoverPaint.color = 0x40000000; hoverPaint.strokeWidth = 0.8f * density
+                canvas.drawCircle(x, y, r + 1.3f * density, hoverPaint)
+            }
+            Tool.ERASER -> {
+                val r = eraserRadiusPx()
+                canvas.drawCircle(x, y, r, eraserFill)
+                canvas.drawCircle(x, y, r, eraserPaint)
+            }
+            Tool.SHAPES -> {
+                hoverPaint.color = config.shapeColor; hoverPaint.strokeWidth = 1.2f * density
+                val r = 7f * density
+                canvas.drawLine(x - r, y, x + r, y, hoverPaint)
+                canvas.drawLine(x, y - r, x, y + r, hoverPaint)
+            }
+            else -> Unit
+        }
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        val stylus = e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+        if (stylus) {
+            if (e.actionMasked == MotionEvent.ACTION_HOVER_EXIT) {
+                hoverX = -1f
+            } else {
+                hoverX = e.x; hoverY = e.y
+                hoverErase = (e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0 || e.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+            }
+            invalidate()
+        }
+        super.onHoverEvent(e)
+        return stylus || super.onHoverEvent(e)
+    }
     /** Schreibhilfe: Hilfslinien der aktuellen Zeile (Ober-, Mittel-, Grundlinie). */
     private fun drawGuides(canvas: Canvas) {
         if (!config.guides || guideRowTop.isNaN()) return
@@ -645,19 +794,24 @@ class SketchView(context: Context) : View(context) {
     private fun drawLive(canvas: Canvas) {
         when (mode) {
             Mode.DRAW -> {
-                if (activePoints.size < 2) return
+                if (activePoints.size < 2 || wetStroke) return
                 val n = activePoints.size / 2
                 strokePaint.color = drawColor
                 if (drawPen == PenType.BLEISTIFT) strokePaint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
-                if (drawPen == PenType.FUELLER || drawPen == PenType.PINSEL) {
-                    // Breite nach Druck, abschnittsweise
+                if (drawPen == PenType.TEXTMARKER && config.highlighterStraight && n >= 2) {
+                    val (ex, ey) = straightEnd(activePoints.toArray())
+                    strokePaint.strokeWidth = drawSize
+                    canvas.drawLine(activePoints[0], activePoints[1], ex, ey, strokePaint)
+                    return
+                }
+                if (drawPen == PenType.FUELLER || drawPen == PenType.PINSEL || drawPen == PenType.KALLIGRAFIE) {
+                    // Breite nach Druck bzw. Richtung, abschnittsweise
                     for (i in 0 until max(1, n - 1)) {
                         val j = min(i + 1, n - 1)
-                        val p = (activePressures[i] + activePressures[j]) / 2
-                        strokePaint.strokeWidth = if (drawPen == PenType.FUELLER) ItemRender.fuellerWidth(drawSize, p)
-                        else ItemRender.pinselWidth(drawSize, p, 0.5f)
+                        strokePaint.strokeWidth = liveWidth(i, j)
                         canvas.drawLine(activePoints[2 * i], activePoints[2 * i + 1], activePoints[2 * j] + 0.01f, activePoints[2 * j + 1], strokePaint)
                     }
+                    drawPrediction(canvas, liveWidth(max(0, n - 2), n - 1))
                     return
                 }
                 strokePaint.strokeWidth = drawSize
@@ -670,6 +824,7 @@ class SketchView(context: Context) : View(context) {
                 }
                 if (n > 1) p.lineTo(activePoints[(n - 1) * 2], activePoints[(n - 1) * 2 + 1])
                 canvas.drawPath(p, strokePaint)
+                if (drawPen != PenType.TEXTMARKER) drawPrediction(canvas, drawSize)
             }
             Mode.HOLD -> holdShape?.let { drawItems(canvas, listOf(it)) }
             Mode.SHAPE -> {
@@ -681,6 +836,26 @@ class SketchView(context: Context) : View(context) {
                 }
             }
             else -> Unit
+        }
+    }
+
+    /** Vorhersage: zeichnet das Stück, das der Stift gleich zurücklegt, schon jetzt (wird beim nächsten Bild ersetzt). */
+    private fun drawPrediction(canvas: Canvas, w: Float) {
+        if (!config.fastInk) return
+        val n = activePoints.size / 2
+        if (n < 2) return
+        val predicted = runCatching { predictor?.predict() }.getOrNull() ?: return
+        try {
+            val i = predicted.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+            val tx = clampX(px(predicted.getX(i))); val ty = clampY(py(predicted.getY(i)))
+            val lx = activePoints[2 * n - 2]; val ly = activePoints[2 * n - 1]
+            // Nur kurze, plausible Vorhersagen (höchstens ~ 1 Bild Bewegung)
+            if (hypot(tx - lx, ty - ly) * scale < 40f * density) {
+                strokePaint.strokeWidth = w
+                canvas.drawLine(lx, ly, tx, ty, strokePaint)
+            }
+        } finally {
+            predicted.recycle()
         }
     }
 
@@ -754,58 +929,128 @@ class SketchView(context: Context) : View(context) {
         }
     }
 
-    /** Hilfslinien in Seiteneinheiten (≈ 5-mm-Kästchen). Nur Anzeige, kein Export. */
-    private fun drawBackground(canvas: Canvas, sc: Float) {
-        if (background == PageBackground.PLAIN) return
+    /**
+     * Seitenvorlage einer Seite (Oberkante [top] in px). Maße in Seiteneinheiten: 720 Einheiten ≈ 20 cm,
+     * also 18 Einheiten ≈ 5 mm. Nur Anzeige, kein Export.
+     */
+    private fun drawTemplate(canvas: Canvas, sc: Float, top: Float) {
+        val bg = background
+        if (bg == PageBackground.PLAIN) return
+        val left = offsetX
+        val visT = max(top, 0f); val visB = min(top + onePageH * sc, height.toFloat())
+        if (visT >= visB) return
+        val thin = max(1f, 0.6f * density)
+        gridPaint.strokeWidth = thin
+        gridPaint.color = GRID_COLOR
+        dotPaint.color = DOT_COLOR
         val cell = ItemRender.TICK_SPACING
-        val left = offsetX; val top = offsetY
-        val right = offsetX + pageW * sc; val bottom = offsetY + pageH * sc
-        val visL = max(left, 0f); val visR = min(right, width.toFloat())
-        val visT = max(top, 0f); val visB = min(bottom, height.toFloat())
-        if (visL >= visR || visT >= visB) return
-        gridPaint.strokeWidth = max(1f, 0.6f * density)
-        gridPaint.color = 0xFFDCE3EE.toInt()
-        dotPaint.color = 0xFFB9C3D3.toInt()
-        val firstCol = max(1, ((visL - left) / (cell * sc)).toInt())
-        val firstRow = max(1, ((visT - top) / (cell * sc)).toInt())
-        when (background) {
-            PageBackground.GRID -> {
-                var i = firstCol
-                while (true) {
-                    val x = left + i * cell * sc
-                    if (x > visR || i * cell >= pageW) break
-                    canvas.drawLine(x, visT, x, visB, gridPaint); i++
-                }
-                var j = firstRow
-                while (true) {
-                    val y = top + j * cell * sc
-                    if (y > visB || j * cell >= pageH) break
-                    canvas.drawLine(visL, y, visR, y, gridPaint); j++
-                }
+
+        // Waagerechte Linien im Abstand [gap] zwischen y0 und y1, von x0 bis x1 (Einheiten)
+        fun hLines(gap: Float, y0: Float = gap, y1: Float = onePageH, x0: Float = 0f, x1: Float = pageW) {
+            if (gap * sc < 2.5f) return
+            var j = max(0, ceil(((visT - top) / sc - y0) / gap).toInt())
+            while (true) {
+                val yu = y0 + j * gap
+                if (yu > y1 + 0.01f) break
+                val y = top + yu * sc
+                if (y > visB) break
+                canvas.drawLine(left + x0 * sc, y, left + x1 * sc, y, gridPaint); j++
             }
-            PageBackground.LINES -> {
-                val line = cell * 1.5f
-                var j = max(1, ((visT - top) / (line * sc)).toInt())
-                while (true) {
-                    val y = top + j * line * sc
-                    if (y > visB || j * line >= pageH) break
-                    canvas.drawLine(visL, y, visR, y, gridPaint); j++
-                }
+        }
+
+        fun vLines(gap: Float) {
+            if (gap * sc < 2.5f) return
+            var i = 1
+            while (i * gap < pageW) {
+                val x = left + i * gap * sc
+                if (x > width) break
+                if (x >= 0) canvas.drawLine(x, visT, x, visB, gridPaint)
+                i++
             }
-            PageBackground.DOTS -> {
-                val r = max(1.1f * density, 0.9f * sc)
-                var j = firstRow
-                while (true) {
-                    val y = top + j * cell * sc
-                    if (y > visB || j * cell >= pageH) break
-                    var i = firstCol
-                    while (true) {
-                        val x = left + i * cell * sc
-                        if (x > visR || i * cell >= pageW) break
-                        canvas.drawCircle(x, y, r, dotPaint); i++
+        }
+
+        fun dots(gapX: Float, gapY: Float, shiftOdd: Boolean) {
+            if (gapY * sc < 5f) return
+            val r = max(1.1f * density, 0.9f * sc)
+            var j = max(1, floor((visT - top) / sc / gapY).toInt())
+            while (true) {
+                val yu = j * gapY
+                if (yu >= onePageH) break
+                val y = top + yu * sc
+                if (y > visB) break
+                var xu = if (shiftOdd && j % 2 == 1) gapX / 2 else gapX
+                while (xu < pageW) {
+                    val x = left + xu * sc
+                    if (x > width) break
+                    if (x >= 0) canvas.drawCircle(x, y, r, dotPaint)
+                    xu += gapX
+                }
+                j++
+            }
+        }
+
+        fun vLine(xu: Float, color: Int, y0: Float = 0f, y1: Float = onePageH) {
+            gridPaint.color = color
+            canvas.drawLine(left + xu * sc, max(visT, top + y0 * sc), left + xu * sc, min(visB, top + y1 * sc), gridPaint)
+            gridPaint.color = GRID_COLOR
+        }
+
+        when (bg) {
+            PageBackground.GRID -> { vLines(cell); hLines(cell) }
+            PageBackground.GRID_SMALL -> { vLines(cell / 2); hLines(cell / 2) }
+            PageBackground.LINES -> hLines(cell * 1.5f)
+            PageBackground.LINES_NARROW -> hLines(cell * 1.2f)
+            PageBackground.LINES_MARGIN -> {
+                hLines(cell * 1.5f, y0 = cell * 5)
+                vLine(cell * 5, MARGIN_COLOR)
+            }
+            PageBackground.DOTS -> dots(cell, cell, false)
+            PageBackground.ISO_DOTS -> dots(cell, cell * 0.866f, true)
+            PageBackground.CORNELL -> {
+                val head = cell * 4; val cue = pageW * 0.28f; val summary = onePageH - cell * 11
+                hLines(cell * 1.5f, y0 = head, y1 = summary, x0 = cue)
+                gridPaint.color = CORNELL_COLOR; gridPaint.strokeWidth = thin * 1.6f
+                canvas.drawLine(left, top + head * sc, left + pageW * sc, top + head * sc, gridPaint)
+                canvas.drawLine(left, top + summary * sc, left + pageW * sc, top + summary * sc, gridPaint)
+                vLine(cue, CORNELL_COLOR, head, summary)
+                gridPaint.strokeWidth = thin
+            }
+            PageBackground.MUSIC -> {
+                gridPaint.color = MUSIC_COLOR
+                val line = cell * 0.4f
+                var staff = cell * 4
+                while (staff + 4 * line < onePageH - cell * 2) {
+                    for (l in 0 until 5) {
+                        val y = top + (staff + l * line) * sc
+                        if (y in visT..visB) canvas.drawLine(left + cell * 2 * sc, y, left + (pageW - cell * 2) * sc, y, gridPaint)
                     }
-                    j++
+                    staff += cell * 4.5f
                 }
+                gridPaint.color = GRID_COLOR
+            }
+            PageBackground.MILLIMETER -> {
+                val mm = cell / 5f
+                gridPaint.color = MM_FINE
+                if (mm * sc >= 4f) { vLines(mm); hLines(mm) }
+                gridPaint.color = MM_MID
+                vLines(cell); hLines(cell)
+                gridPaint.color = MM_STRONG; gridPaint.strokeWidth = thin * 1.4f
+                vLines(cell * 2); hLines(cell * 2)
+                gridPaint.color = GRID_COLOR; gridPaint.strokeWidth = thin
+            }
+            PageBackground.TODO -> {
+                val gap = cell * 2
+                hLines(gap, y0 = gap * 2)
+                gridPaint.color = TODO_BOX
+                var yu = gap * 2 - gap * 0.72f
+                val box = gap * 0.44f
+                while (yu < onePageH) {
+                    val y = top + yu * sc
+                    if (y > visB) break
+                    if (y + box * sc >= visT) canvas.drawRoundRect(left + cell * 1.4f * sc, y, left + (cell * 1.4f + box) * sc, y + box * sc, 2f * density, 2f * density, gridPaint)
+                    yu += gap
+                }
+                gridPaint.color = GRID_COLOR
             }
             PageBackground.PLAIN -> Unit
         }
@@ -902,10 +1147,13 @@ class SketchView(context: Context) : View(context) {
             if (config.tool == Tool.LASER && (stylus || !config.stylusOnly)) { grab(e); startLaser(x, y); return true }
             return false
         }
-        if (stylusErases(e, idx)) { startErase(x, y, sideButton = true); grab(e); return true }
+        hoverX = -1f
+        if (stylusErases(e, idx)) { flushWet(); startErase(x, y, sideButton = true); grab(e); return true }
+        if (config.pickColor) { grab(e); mode = Mode.PICK; return true }
         if (!stylus && config.stylusOnly) return false
         grab(e)
         drawStylus = stylus
+        if (config.tool != Tool.PEN && config.tool != Tool.HIGHLIGHTER) flushWet()
         when (config.tool) {
             Tool.PEN, Tool.HIGHLIGHTER, Tool.SHAPES -> {
                 if (tryStartHandle(x, y)) return true
@@ -938,6 +1186,8 @@ class SketchView(context: Context) : View(context) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                predictor?.record(e)
+                if (showAddPage && addPageRect().contains(e.x, e.y)) { mode = Mode.BUTTON; return true }
                 if (!begin(e, 0)) {
                     // Zoom-Sperre: Finger bewegen die Ansicht nicht
                     mode = if (config.zoomLocked) Mode.IGNORE else Mode.NAVIGATE
@@ -962,12 +1212,13 @@ class SketchView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (mode == Mode.NAVIGATE) { scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e); return true }
-                if (mode == Mode.IGNORE) return true
+                if (mode == Mode.IGNORE || mode == Mode.BUTTON || mode == Mode.PICK) return true
                 val i = e.findPointerIndex(activePointerId)
                 if (i < 0) return true
+                if (mode == Mode.DRAW) predictor?.record(e)
                 for (h in 0 until e.historySize) move(e.getHistoricalX(i, h), e.getHistoricalY(i, h), e.getHistoricalPressure(i, h))
                 move(e.getX(i), e.getY(i), e.getPressure(i))
-                invalidate()
+                if (mode == Mode.DRAW && wetStroke) sendWet() else invalidate()
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -984,7 +1235,12 @@ class SketchView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                if (mode == Mode.NAVIGATE) {
+                if (mode == Mode.BUTTON) {
+                    if (addPageRect().contains(e.x, e.y)) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        listener?.onAddPage()
+                    }
+                } else if (mode == Mode.NAVIGATE) {
                     scaleDetector.onTouchEvent(e); gestureDetector.onTouchEvent(e)
                 } else if (mode != Mode.NONE && mode != Mode.IGNORE) {
                     move(e.x, e.y, e.pressure)
@@ -1012,6 +1268,7 @@ class SketchView(context: Context) : View(context) {
 
     private fun cancelGesture() {
         removeCallbacks(holdRunnable)
+        if (mode == Mode.DRAW) flushWet()
         when (mode) {
             Mode.ERASE -> finishErase()
             Mode.HANDLE -> handleOriginal?.let { orig ->
@@ -1071,9 +1328,76 @@ class SketchView(context: Context) : View(context) {
                 caretX = clampX(px(x)); caretY = clampY(py(y)); caretLineStart = caretX
                 invalidate()
             }
+            Mode.PICK -> pickColorAt(x, y)
             else -> Unit
         }
     }
+
+    /** Pipette: Farbe des obersten Elements unter dem Finger/Stift. */
+    private fun pickColorAt(x: Float, y: Float) {
+        val ux = px(x); val uy = py(y)
+        val r = 8f * density / scale
+        for (item in document.items.asReversed()) {
+            val strokes = rendered(item).strokes
+            val color = when {
+                ItemRender.hitTest(item, strokes, ux, uy, r) -> when (item) {
+                    is InkItem -> item.color
+                    is ShapeItem -> item.strokeColor
+                    is TextItem -> item.color
+                }
+                item is ShapeItem && item.hasFill && ItemRender.fillPolygon(item)?.let { ItemRender.pointInPolygon(it, ux, uy) } == true -> item.fillColor
+                else -> continue
+            }
+            performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            listener?.onColorPicked(color)
+            return
+        }
+    }
+
+    // --- Schnelles Schreiben ---------------------------------------------------------------------
+
+    /** Schneller Puffer leeren (z. B. vor dem Verschieben oder nach Rückgängig). */
+    private fun flushWet() {
+        removeCallbacks(clearWet)
+        if (wetStroke) wetStroke = false
+        wetInk?.clear()
+    }
+
+    private fun wetAllowed(): Boolean {
+        val w = wetInk ?: return false
+        if (!config.fastInk || (drawColor ushr 24) != 0xFF) return false
+        if (drawPen == PenType.TEXTMARKER || drawPen == PenType.BLEISTIFT) return false
+        return w.isValid
+    }
+
+    /** Neue Punkte des Strichs als Stück in den schnellen Puffer zeichnen. */
+    private fun sendWet() {
+        val w = wetInk ?: return
+        val n = activePoints.size / 2
+        if (n == 0 || n == wetSent) return
+        val from = max(0, wetSent - 1)
+        val count = n - from
+        val pts = FloatArray(count * 2) { k -> if (k % 2 == 0) sx(activePoints[(from + k / 2) * 2]) else sy(activePoints[(from + k / 2) * 2 + 1]) }
+        val widths = FloatArray(max(1, count - 1)) { k -> liveWidth(from + k, min(from + k + 1, n - 1)) * scale }
+        w.render(WetSegment(pts, widths, drawColor))
+        wetSent = n
+    }
+
+    /** Breite der Teilstrecke i→j beim Schreiben (Seiteneinheiten). */
+    private fun liveWidth(i: Int, j: Int): Float {
+        val p = (activePressures[i] + activePressures[j]) / 2
+        return when (drawPen) {
+            PenType.FUELLER -> ItemRender.fuellerWidth(drawSize, p)
+            PenType.PINSEL -> ItemRender.pinselWidth(drawSize, p, 0.5f)
+            PenType.KALLIGRAFIE -> {
+                val n = activePoints.size / 2
+                val a = max(0, i - 2); val b = min(n - 1, j + 2)
+                ItemRender.calligraphyWidth(drawSize, activePoints[2 * b] - activePoints[2 * a], activePoints[2 * b + 1] - activePoints[2 * a + 1])
+            }
+            else -> drawSize
+        }
+    }
+
 
     private fun clampX(v: Float) = v.coerceIn(0f, pageW)
     private fun clampY(v: Float) = v.coerceIn(0f, pageH)
@@ -1100,6 +1424,16 @@ class SketchView(context: Context) : View(context) {
         }
         activePoints.clear(); activePressures.clear()
         addPoint(e.getX(idx), e.getY(idx), e.getPressure(idx))
+        removeCallbacks(clearWet)
+        wetStroke = wetAllowed() && !(drawPen == PenType.TEXTMARKER && config.highlighterStraight)
+        if (wetStroke) {
+            wetInk?.clipTop = paddingTopPx
+            wetInk?.clipBottom = height - paddingBottomPx
+            wetSent = 0
+            sendWet()
+        } else {
+            wetInk?.clear()
+        }
         holdAnchorX = e.getX(idx); holdAnchorY = e.getY(idx)
         removeCallbacks(holdRunnable)
         postDelayed(holdRunnable, HOLD_MS)
@@ -1126,9 +1460,19 @@ class SketchView(context: Context) : View(context) {
 
     private fun finishDraw() {
         if (activePoints.size < 2) return
-        val raw = activePoints.toArray()
+        var raw = activePoints.toArray()
         val rawP = activePressures.toArray()
         activePoints.clear(); activePressures.clear()
+        if (wetStroke) { wetStroke = false; postDelayed(clearWet, WET_CLEAR_MS) }
+        // Textmarker „Gerade Linien“: von Anfang bis Ende, fast waagerecht → ganz waagerecht
+        if (drawPen == PenType.TEXTMARKER && config.highlighterStraight && raw.size >= 4) {
+            val (ex, ey) = straightEnd(raw)
+            raw = floatArrayOf(raw[0], raw[1], ex, ey)
+            val item = InkItem(document.newId(), drawPen, drawColor, drawSize, raw)
+            document.items.add(item)
+            edited()
+            return
+        }
         // Formen automatisch korrigieren (ohne Halten): nur deutliche, größere Formen
         if (config.autoShape && drawPen != PenType.TEXTMARKER) {
             val r = ShapeRecognizer.recognize(raw)
@@ -1138,6 +1482,7 @@ class SketchView(context: Context) : View(context) {
                 val shape = ShapeItem(document.newId(), r.kind, r.pts, drawColor, strokeWidthFor(), arrowEnd = r.arrowEnd)
                 document.items.add(shape)
                 editShapeId = shape.id
+                flushWet()
                 edited()
                 return
             }
@@ -1161,7 +1506,20 @@ class SketchView(context: Context) : View(context) {
         edited()
     }
 
-    private fun strokeWidthFor() = if (drawPen == PenType.FUELLER || drawPen == PenType.PINSEL) drawSize * 0.85f else drawSize
+    private fun strokeWidthFor() = when (drawPen) {
+        PenType.FUELLER, PenType.PINSEL -> drawSize * 0.85f
+        PenType.KALLIGRAFIE -> drawSize * 0.6f
+        else -> drawSize
+    }
+
+    /** Endpunkt eines geraden Textmarker-Strichs: unter 8° Neigung wird er waagerecht. */
+    private fun straightEnd(raw: FloatArray): Pair<Float, Float> {
+        val n = raw.size / 2
+        val ex = raw[2 * n - 2]; val ey = raw[2 * n - 1]
+        val angle = abs(atan2(ey - raw[1], ex - raw[0]))
+        val flat = angle < 0.14f || angle > PI.toFloat() - 0.14f
+        return if (flat) ex to raw[1] else ex to ey
+    }
 
     /** Schreibhilfe: die zuletzt geschriebene Zeile begradigen (wenn eine neue Zeile beginnt). */
     private fun finishAutoAlignLine() {
@@ -1177,6 +1535,8 @@ class SketchView(context: Context) : View(context) {
     /** Stift wurde am Ende des Strichs gehalten: Form erkennen. */
     private fun onHold() {
         if (mode != Mode.DRAW || activePoints.size < 4) return
+        if (drawPen == PenType.TEXTMARKER && config.highlighterStraight) return
+        flushWet()
         val raw = activePoints.toArray()
         // „V“ an das Ende einer Linie/Kurve gezeichnet → Pfeilspitze an dieser Linie
         if (drawPen != PenType.TEXTMARKER) ShapeRecognizer.vee(raw)?.let { v ->
@@ -1540,6 +1900,7 @@ class SketchView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         removeCallbacks(holdRunnable)
+        removeCallbacks(clearWet)
     }
 
     companion object {
@@ -1548,5 +1909,17 @@ class SketchView(context: Context) : View(context) {
         /** Zeilenhöhe der Schreibhilfe (zwei Kästchen). */
         const val ROW_HEIGHT = 36f
         const val LASER_FADE_MS = 600L
+        /** So lange bleibt der schnelle Puffer nach dem Absetzen stehen, bis der fertige Strich sicher gezeichnet ist. */
+        const val WET_CLEAR_MS = 90L
+
+        private const val GRID_COLOR = 0xFFDCE3EE.toInt()
+        private const val DOT_COLOR = 0xFFB9C3D3.toInt()
+        private const val MARGIN_COLOR = 0xFFF2A7A7.toInt()
+        private const val CORNELL_COLOR = 0xFF9DB4D6.toInt()
+        private const val MUSIC_COLOR = 0xFFA9B3C2.toInt()
+        private const val MM_FINE = 0xFFF6D9C8.toInt()
+        private const val MM_MID = 0xFFEDB79A.toInt()
+        private const val MM_STRONG = 0xFFE0906A.toInt()
+        private const val TODO_BOX = 0xFF9AA6B8.toInt()
     }
 }

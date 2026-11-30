@@ -156,7 +156,23 @@ object SdocxWriter {
         nowMicros: Long = System.currentTimeMillis() * 1000L,
         ids: IdSource = RandomIds,
         markShapes: Boolean = false,
+    ): Built = buildPages(title, pageWidth, pageHeight, background, listOf(strokes), nowMicros, ids, markShapes)
+
+    /**
+     * Wie [build], aber mit mehreren Seiten: [pages] enthält je Seite ihre Striche (Koordinaten relativ zur Seite).
+     * Seiten ohne Striche bleiben leer. Dahinter folgt wie bei Samsung eine leere Seite.
+     */
+    fun buildPages(
+        title: String,
+        pageWidth: Int,
+        pageHeight: Int,
+        background: Int,
+        pages: List<List<SdocxStroke>>,
+        nowMicros: Long = System.currentTimeMillis() * 1000L,
+        ids: IdSource = RandomIds,
+        markShapes: Boolean = false,
     ): Built {
+        val strokes = pages.flatten()
         require(strokes.isNotEmpty()) { "Keine Striche" }
         require(strokes.size <= MAX_STROKES) { "Zu viele Striche (${strokes.size})" }
         val now = nowMicros
@@ -166,32 +182,36 @@ object SdocxWriter {
             ms + STROKE_GAP_MS
         }
         var penDown = now - durations.sum() * 1000L
-        val objects = strokes.mapIndexed { i, stroke ->
-            val obj = packStrokeObject(stroke, ids.uuid(penDown), now - (strokes.size - i), penDown, pageWidth, pageHeight, markShapes && stroke.shape)
-            penDown += durations[i] * 1000L
-            obj
+        var i = 0
+        val contentPages = pages.map { pageStrokes ->
+            val objects = pageStrokes.map { stroke ->
+                val obj = packStrokeObject(stroke, ids.uuid(penDown), now - (strokes.size - i), penDown, pageWidth, pageHeight, markShapes && stroke.shape)
+                penDown += durations[i] * 1000L
+                i++
+                obj
+            }
+            buildPage(ids.uuid(now), pageWidth, pageHeight, background, objects, now, ids)
         }
-        val mainPage = buildPage(ids.uuid(now), pageWidth, pageHeight, background, objects, now, ids)
         val blankPage = buildPage(ids.uuid(now), PAGE_WIDTH, PAGE_HEIGHT, background, emptyList(), now, ids)
-        val pages = listOf(mainPage, blankPage)
+        val allPages = contentPages + blankPage
         val pens = buildList {
             add(SdocxPen.PEN)
             if (strokes.any { it.pen == SdocxPen.PENCIL }) add(SdocxPen.PENCIL)
             if (strokes.any { it.pen == SdocxPen.MARKER }) add(SdocxPen.MARKER)
         }
-        val note = buildNoteFile(title, pages, now, ids, pens)
-        val noteWidth = pages.maxOf { it.width }
-        val noteHeight = pages.sumOf { it.height } + NOTE_VERTICAL_PADDING
+        val note = buildNoteFile(title, allPages, now, ids, pens)
+        val noteWidth = allPages.maxOf { it.width }
+        val noteHeight = allPages.sumOf { it.height } + NOTE_VERTICAL_PADDING
         val endTag = buildEndTag(noteWidth, noteHeight, now, now)
         val trailer = buildEndTag(noteWidth, noteHeight, now, now / 1000L)
         val entries = buildList {
-            add(Entry("pageIdInfo.dat", buildPageIdInfo(note.hash, pages)))
-            pages.forEach { add(Entry(it.id + ".page", it.data)) }
+            add(Entry("pageIdInfo.dat", buildPageIdInfo(note.hash, allPages)))
+            allPages.forEach { add(Entry(it.id + ".page", it.data)) }
             add(Entry("media/mediaInfo.dat", buildMediaInfo()))
             add(Entry("note.note", note.data))
             add(Entry("end_tag.bin", endTag))
         }
-        return Built(entries, trailer, mainPage.drawnRect)
+        return Built(entries, trailer, contentPages[0].drawnRect)
     }
 
     /** Fügt Zwischenpunkte ein, sodass benachbarte Punkte höchstens [maxStep] Einheiten auseinanderliegen. */

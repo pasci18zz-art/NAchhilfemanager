@@ -175,6 +175,9 @@ class SketchUiTest {
             if (vm.config.readMode) vm.toggleReadMode()
             vm.setAutoShape(false); vm.setGuides(false); vm.setAutoAlign(false); vm.setPadActive(false)
             vm.changeMarkShapes(false)
+            vm.setHighlighterStraight(false); vm.cancelColorPick(); vm.changeToolbarBottom(false)
+            vm.selectPageColor(SketchViewModel.PAPER_COLORS[0])
+            vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.GRID)
             vm.selectTool(Tool.PEN)
         }
         settle(1)
@@ -447,7 +450,7 @@ class SketchUiTest {
             assertEquals(2, vm.selection!!.count)
             compose.onRoot().captureRoboImage("build/screens/13_rechteck_auswahl.png")
             // Stil: Farbe und Stärke der Auswahl ändern
-            compose.onNodeWithContentDescription("Stil").performClick(); settle()
+            compose.onNodeWithContentDescription("Stil ändern").performClick(); settle()
             scenario.step { view.restyleSelection(5f) }
             assertTrue(vm.document.items.all { (it as? ShapeItem)?.strokeWidth == 5f || (it as? InkItem)?.size == 5f })
         }
@@ -538,6 +541,68 @@ class SketchUiTest {
             compose.onNodeWithContentDescription("Schrift-Assistent").performClick(); settle()
             compose.onNodeWithContentDescription("Mehr").performClick(); settle()
             compose.onRoot().captureRoboImage("build/screens/17_menue_mehr.png")
+        }
+    }
+
+    @Test
+    fun pagesPipetteStraightHighlighterCalligraphyAndSettings() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            // Kalligrafie: Breite hängt von der Richtung ab
+            scenario.step { vm.selectPenType(PenType.KALLIGRAFIE); vm.setPenColor(0xFFE00000.toInt()) }
+            scenario.step { pen(view, (0..40).map { i -> (120f + i * 6f) to (160f + 40f * sin(i * 0.25f)) }) }
+            val cal = vm.document.items.last() as InkItem
+            assertEquals(PenType.KALLIGRAFIE, cal.pen)
+            val widths = de.nachhilfemanager.skizze.model.ItemRender.strokes(cal).map { it.width }
+            assertTrue("Kalligrafie ändert die Breite: $widths", widths.size > 1 && widths.max() > widths.min() * 1.5f)
+
+            // Pipette: Farbe des roten Strichs übernehmen
+            scenario.step { vm.selectPenType(PenType.STIFT); vm.setPenColor(0xFF000000.toInt()) }
+            scenario.step { vm.startColorPick() }
+            compose.onRoot().captureRoboImage("build/screens/18_pipette.png")
+            scenario.step { pen(view, listOf(cal.points[0] to cal.points[1])) }
+            assertEquals(0xFFE00000.toInt(), vm.config.penColor)
+            assertTrue(!vm.config.pickColor)
+
+            // Textmarker „Gerade Linien“
+            scenario.step { vm.selectTool(Tool.HIGHLIGHTER); vm.setHighlighterStraight(true) }
+            scenario.step { pen(view, wobblyLine(100f, 300f, 520f, 312f)) }
+            val hl = vm.document.items.last() as InkItem
+            assertEquals(PenType.TEXTMARKER, hl.pen)
+            assertEquals(2, hl.pointCount)
+            assertEquals(hl.points[1], hl.points[3], 0.01f)
+
+            // Seiten: Vorlage, Papierfarbe, Seite hinzufügen
+            scenario.step { vm.selectTool(Tool.PEN); vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.CORNELL); vm.selectPageColor(SketchViewModel.PAPER_COLORS[1]) }
+            compose.onNodeWithContentDescription("Seite").performClick(); settle()
+            compose.onNodeWithTag("menue_seite").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/19_menue_seite.png")
+            compose.onNodeWithContentDescription("+ Seite").performClick(); settle()
+            assertEquals(2, vm.pageCount)
+            compose.onRoot().captureRoboImage("build/screens/20_zwei_seiten.png")
+            scenario.step { vm.undo() }
+            assertEquals(1, vm.pageCount)
+            scenario.step { vm.redo() }
+            assertEquals(2, vm.pageCount)
+
+            // Endlos scrollen: keine Lücke, Seite wächst beim Weiterschreiben
+            scenario.step { vm.changePageStyle(de.nachhilfemanager.skizze.model.PageStyle.ENDLESS) }
+            assertEquals(0f, vm.document.gap)
+
+            // Einstellungen über das Menü ⋮
+            compose.onNodeWithContentDescription("Mehr").performClick(); settle()
+            compose.onNodeWithText("Einstellungen").performClick(); settle(6)
+            compose.onNodeWithTag("einstellungen").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/21_einstellungen.png")
+            compose.onNodeWithContentDescription("Zurück").performClick(); settle(6)
+
+            // Werkzeugleiste unten: Stift-Menü öffnet sich darüber
+            scenario.step { vm.changePageStyle(de.nachhilfemanager.skizze.model.PageStyle.PAGES); vm.changeToolbarBottom(true) }
+            settle()
+            compose.onNodeWithTag("werkzeug_PEN").performClick(); settle(6)
+            compose.onNodeWithTag("menue_stift").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/22_leiste_unten.png")
+            scenario.step { vm.changeToolbarBottom(false) }
         }
     }
 

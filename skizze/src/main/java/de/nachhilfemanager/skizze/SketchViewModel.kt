@@ -15,6 +15,7 @@ import de.nachhilfemanager.skizze.model.Item
 import de.nachhilfemanager.skizze.model.ItemRender
 import de.nachhilfemanager.skizze.model.PageBackground
 import de.nachhilfemanager.skizze.model.PageFormat
+import de.nachhilfemanager.skizze.model.PageStyle
 import de.nachhilfemanager.skizze.model.PenType
 import de.nachhilfemanager.skizze.model.SketchDocument
 import de.nachhilfemanager.skizze.ui.EraserMode
@@ -54,6 +55,24 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     var background by mutableStateOf(PageBackground.entries.getOrElse(prefs.getInt("hintergrund", 1)) { PageBackground.GRID })
         private set
+    /** Papierfarbe (wird auch an Samsung Notes übergeben). */
+    var pageColor by mutableIntStateOf(prefs.getInt("papierfarbe", PAPER_COLORS[0]))
+        private set
+
+    /** Werkzeugleiste unten statt oben (wie in den Samsung-Notes-Einstellungen). */
+    var toolbarBottom by mutableStateOf(prefs.getBoolean("leisteUnten", false))
+        private set
+
+    /** Angezeigter Farbsatz der Palette. */
+    var colorSet by mutableIntStateOf(prefs.getInt("farbsatz", 0).coerceIn(0, COLOR_SETS.size - 1))
+        private set
+
+    /** Seitenzahl und -stil (beobachtbar für die Oberfläche). */
+    var pageCount by mutableIntStateOf(document.pageCount)
+        private set
+    var pageStyle by mutableStateOf(document.pageStyle)
+        private set
+
     var showNotesHint by mutableStateOf(prefs.getBoolean("hinweisNotes", true))
         private set
 
@@ -87,7 +106,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     val format: PageFormat get() = document.format
 
-    private data class Snapshot(val format: PageFormat, val items: List<Item>)
+    private data class Snapshot(val format: PageFormat, val items: List<Item>, val pages: Int, val style: PageStyle)
 
     private val undoStack = ArrayDeque<Snapshot>()
     private val redoStack = ArrayDeque<Snapshot>()
@@ -99,10 +118,12 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     private var saveJob: Job? = null
 
-    private fun snapshot() = Snapshot(document.format, document.items.toList())
+    private fun snapshot() = Snapshot(document.format, document.items.toList(), document.pageCount, document.pageStyle)
 
     private fun load(): SketchDocument =
-        runCatching { file.openRead().use { SketchDocument.readFrom(it) } }.getOrElse { SketchDocument() }
+        runCatching { file.openRead().use { SketchDocument.readFrom(it) } }.getOrElse {
+            SketchDocument(pageStyle = PageStyle.entries.getOrElse(prefs.getInt("seitenstil", 0)) { PageStyle.PAGES })
+        }
 
     // -----------------------------------------------------------------------------------------
     // Bearbeiten
@@ -119,19 +140,73 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         commit()
     }
 
-    /** Seitenformat wechseln; Elemente außerhalb der neuen Seite werden entfernt (Rückgängig möglich). */
+    /** Seitenformat wechseln; jedes Element bleibt auf seiner Seite, was danach außerhalb liegt, wird entfernt. */
     fun setFormat(newFormat: PageFormat) {
         if (newFormat == document.format) return
+        val moved = document.items.map { remap(it, newFormat) }
+        document.items.clear()
+        document.items.addAll(moved)
         document.format = newFormat
         document.items.removeAll { isOutside(it, newFormat) }
         commit()
     }
 
-    fun itemsOutside(newFormat: PageFormat): Int = document.items.count { isOutside(it, newFormat) }
+    fun itemsOutside(newFormat: PageFormat): Int = document.items.count { isOutside(remap(it, newFormat), newFormat) }
+
+    private fun remap(item: Item, f: PageFormat): Item {
+        val k = document.pageOf(item)
+        val dy = k * (f.height - document.format.height).toFloat()
+        return if (k == 0 || dy == 0f) item else item.transformed(de.nachhilfemanager.skizze.model.Affine.translate(0f, dy))
+    }
 
     private fun isOutside(item: Item, f: PageFormat): Boolean {
         val b = ItemRender.bounds(ItemRender.strokes(item))
-        return b[0] > f.width || b[1] > f.height
+        val step = f.height + document.gap
+        val k = ((b[1] + b[3]) / 2f / step).toInt().coerceIn(0, document.pageCount - 1)
+        return b[0] > f.width || b[1] - k * step > f.height
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Seiten
+    // -----------------------------------------------------------------------------------------
+
+    fun addPage() {
+        if (document.pageCount >= SketchDocument.MAX_PAGES) return
+        document.pageCount++
+        commit()
+    }
+
+    /** Elemente auf der letzten Seite (für die Rückfrage beim Entfernen). */
+    fun itemsOnLastPage(): Int = document.items.count { document.pageOf(it) == document.pageCount - 1 }
+
+    fun removeLastPage() {
+        if (document.pageCount <= 1) return
+        val last = document.pageCount - 1
+        document.items.removeAll { document.pageOf(it) == last }
+        document.pageCount--
+        commit()
+    }
+
+    fun changePageStyle(style: PageStyle) {
+        if (style == document.pageStyle) return
+        document.changeStyle(style)
+        prefs.edit().putInt("seitenstil", style.ordinal).apply()
+        commit()
+    }
+
+    fun selectPageColor(c: Int) { pageColor = c; prefs.edit().putInt("papierfarbe", c).apply() }
+
+    fun changeToolbarBottom(v: Boolean) { toolbarBottom = v; prefs.edit().putBoolean("leisteUnten", v).apply() }
+
+    fun selectColorSet(i: Int) { colorSet = i.coerceIn(0, COLOR_SETS.size - 1); prefs.edit().putInt("farbsatz", colorSet).apply() }
+
+    /** Endlosseite: wird unten weitergeschrieben, wächst die Seite mit (wie in Samsung Notes). */
+    private fun extendEndless() {
+        if (document.pageStyle != PageStyle.ENDLESS) return
+        val bottom = document.items.maxOfOrNull { ItemRender.bounds(ItemRender.strokes(it))[3] } ?: return
+        while (document.pageCount < SketchDocument.MAX_PAGES && bottom > document.sheetHeight - document.pageHeight * 0.3f) {
+            document.pageCount++
+        }
     }
 
     fun undo() {
@@ -148,6 +223,8 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun restore(s: Snapshot) {
         document.format = s.format
+        document.pageCount = s.pages
+        document.pageStyle = s.style
         document.items.clear()
         document.items.addAll(s.items)
         document.ensureIdsAbove(s.items.maxOfOrNull { it.id } ?: 0L)
@@ -156,6 +233,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun commit() {
+        extendEndless()
         undoStack.addLast(committed)
         while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
         redoStack.clear()
@@ -167,6 +245,8 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         canUndo = undoStack.isNotEmpty()
         canRedo = redoStack.isNotEmpty()
         empty = document.isEmpty
+        pageCount = document.pageCount
+        pageStyle = document.pageStyle
         version++
         scheduleSave()
     }
@@ -202,6 +282,9 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             .putBoolean("hilfslinien", c.guides)
             .putBoolean("autoAusrichten", c.autoAlign)
             .putInt("laserFarbe", c.laserColor)
+            .putBoolean("markerGerade", c.highlighterStraight)
+            .putBoolean("schnellSchreiben", c.fastInk)
+            .putBoolean("schwebeVorschau", c.hoverPreview)
             .apply()
     }
 
@@ -237,6 +320,18 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun setGuides(v: Boolean) = update(config.copy(guides = v))
     fun setAutoAlign(v: Boolean) = update(config.copy(autoAlign = v))
     fun setLaserColor(c: Int) = update(config.copy(laserColor = c))
+    fun setHighlighterStraight(v: Boolean) = update(config.copy(highlighterStraight = v))
+    fun setFastInk(v: Boolean) = update(config.copy(fastInk = v))
+    fun setHoverPreview(v: Boolean) = update(config.copy(hoverPreview = v))
+
+    /** Pipette: das nächste Antippen auf der Seite übernimmt die Farbe für das aktive Werkzeug. */
+    fun startColorPick() = update(config.copy(pickColor = true, readMode = false))
+    fun cancelColorPick() { if (config.pickColor) update(config.copy(pickColor = false)) }
+
+    fun colorPicked(color: Int) {
+        update(config.copy(pickColor = false))
+        quickColor(color or 0xFF000000.toInt())
+    }
 
     /** Schreibfeld öffnen/schließen (zum Schreiben wird der Stift aktiviert). */
     fun setPadActive(v: Boolean) = update(
@@ -266,6 +361,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         else -> when (config.penType) {
             PenType.PINSEL -> listOf(3f, 6f, 12f)
             PenType.FUELLER -> listOf(1.5f, 3f, 5f)
+            PenType.KALLIGRAFIE -> listOf(2.5f, 4f, 7f)
             else -> PEN_PRESETS
         }
     }
@@ -299,6 +395,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun selectBackground(b: PageBackground) { background = b; prefs.edit().putInt("hintergrund", b.ordinal).apply() }
 
     fun hideNotesHint() { showNotesHint = false; prefs.edit().putBoolean("hinweisNotes", false).apply() }
+    fun changeShowNotesHint(v: Boolean) { showNotesHint = v; prefs.edit().putBoolean("hinweisNotes", v).apply() }
 
     private fun rememberColor(key: String, list: List<Int>, c: Int): List<Int> {
         val l = (listOf(c) + list.filter { it != c }).take(RECENT_COUNT)
@@ -347,6 +444,9 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             guides = prefs.getBoolean("hilfslinien", false),
             autoAlign = prefs.getBoolean("autoAusrichten", false),
             laserColor = prefs.getInt("laserFarbe", 0xFFFF3B30.toInt()),
+            highlighterStraight = prefs.getBoolean("markerGerade", false),
+            fastInk = prefs.getBoolean("schnellSchreiben", true),
+            hoverPreview = prefs.getBoolean("schwebeVorschau", true),
         )
     }
 
@@ -356,6 +456,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         PenType.BLEISTIFT -> 2.5f
         PenType.TEXTMARKER -> 14f
         PenType.PINSEL -> 6f
+        PenType.KALLIGRAFIE -> 4f
     }
 
     // -----------------------------------------------------------------------------------------
@@ -384,12 +485,14 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Kopie des aktuellen Stands (Export/Speichern laufen im Hintergrund). */
-    fun exportCopy(): SketchDocument = SketchDocument(document.format, document.items.toMutableList())
+    fun exportCopy(): SketchDocument =
+        SketchDocument(document.format, document.items.toMutableList(), document.pageCount, document.pageStyle)
 
     suspend fun export(): NotesExport.Exported {
         val copy = exportCopy()
         val mark = markShapes
-        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark) }
+        val paper = pageColor
+        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper) }
     }
 
     companion object {
@@ -402,6 +505,22 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             0xFF000000, 0xFF545454, 0xFF9E9E9E, 0xFFFFFFFF, 0xFF8D5524, 0xFFE00000, 0xFFFB8C00, 0xFFFDD835,
             0xFF7CB342, 0xFF077D55, 0xFF00897B, 0xFF29B5E8, 0xFF0D4B9B, 0xFF3949AB, 0xFF8E24AA, 0xFFD81B60,
         ).map { it.toInt() }
+
+        /** Farbsätze zum Durchblättern (wie die Farbsätze in Samsung Notes). */
+        val COLOR_SETS: List<Pair<String, List<Int>>> = listOf(
+            "Standard" to PALETTE,
+            "Pastell" to listOf(
+                0xFF5F6368, 0xFFB0B4BA, 0xFFF28B82, 0xFFFBBC9A, 0xFFFDD663, 0xFFFFF59D, 0xFFCCFF90, 0xFFA7FFEB,
+                0xFF81C995, 0xFF80DEEA, 0xFFAECBFA, 0xFF90A4F4, 0xFFD7AEFB, 0xFFFDCFE8, 0xFFE6C9A8, 0xFFE8EAED,
+            ).map { it.toInt() },
+            "Kräftig" to listOf(
+                0xFF1B1B1B, 0xFFB71C1C, 0xFFE65100, 0xFFF9A825, 0xFF33691E, 0xFF1B5E20, 0xFF006064, 0xFF01579B,
+                0xFF0D47A1, 0xFF1A237E, 0xFF4A148C, 0xFF880E4F, 0xFF3E2723, 0xFF263238, 0xFFFF1744, 0xFF00E676,
+            ).map { it.toInt() },
+        )
+
+        /** Papierfarben (hell, damit Schrift lesbar bleibt). */
+        val PAPER_COLORS = listOf(0xFFFFFFFF, 0xFFFFF8E7, 0xFFF3F3F3, 0xFFEAF6EF, 0xFFEAF2FB, 0xFFFCEEF0).map { it.toInt() }
 
         val HIGHLIGHTER_COLORS = listOf(0xFFFFE600, 0xFF76FF03, 0xFF18FFFF, 0xFFFF4081, 0xFFFFAB40, 0xFFE040FB).map { it.toInt() }
 

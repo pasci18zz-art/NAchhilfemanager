@@ -54,6 +54,8 @@ enum class PenType(val label: String) {
     BLEISTIFT("Bleistift"),
     TEXTMARKER("Textmarker"),
     PINSEL("Pinsel"),
+    /** Breite hängt von der Schreibrichtung ab (schräge, flache Spitze). */
+    KALLIGRAFIE("Kalligrafie"),
 }
 
 /** Ein Element auf der Seite: Handschrift oder Form. Elemente sind unveränderlich. */
@@ -156,14 +158,71 @@ enum class PageFormat(val width: Int, val height: Int) {
     LANDSCAPE(1018, 720),
 }
 
-/** Hilfshintergrund – nur in dieser App sichtbar, er wird nicht an Samsung Notes übertragen. */
-enum class PageBackground { PLAIN, GRID, LINES, DOTS }
+/**
+ * Seitenvorlage – nur in dieser App sichtbar, sie wird nicht an Samsung Notes übertragen.
+ * Reihenfolge wird gespeichert: nur hinten anfügen.
+ */
+enum class PageBackground(val label: String) {
+    PLAIN("Leer"),
+    GRID("Kariert"),
+    LINES("Liniert"),
+    DOTS("Punkte"),
+    GRID_SMALL("Kariert fein"),
+    LINES_NARROW("Liniert eng"),
+    LINES_MARGIN("Mit Rand"),
+    CORNELL("Cornell"),
+    MUSIC("Notenlinien"),
+    MILLIMETER("Millimeter"),
+    ISO_DOTS("Iso-Punkte"),
+    TODO("Checkliste"),
+}
 
-/** Die aktuelle Skizze: eine Seite mit Elementen (Reihenfolge = Zeichenreihenfolge). */
+/** Seitenstil wie in Samsung Notes: einzelne Seiten mit Abstand oder eine durchgehende Endlosseite. */
+enum class PageStyle(val label: String) {
+    PAGES("Einzelne Seiten"),
+    ENDLESS("Endlos scrollen"),
+}
+
+/**
+ * Die aktuelle Skizze: eine oder mehrere Seiten untereinander mit Elementen (Reihenfolge = Zeichenreihenfolge).
+ * Seite k liegt in Seiteneinheiten bei y = k · (Seitenhöhe + [gap]).
+ */
 class SketchDocument(
     var format: PageFormat = PageFormat.PORTRAIT,
     val items: MutableList<Item> = mutableListOf(),
+    var pageCount: Int = 1,
+    var pageStyle: PageStyle = PageStyle.PAGES,
 ) {
+    /** Abstand zwischen zwei Seiten (Endlosseite: keiner). */
+    val gap: Float get() = gapFor(pageStyle)
+
+    val pageHeight: Int get() = format.height
+
+    /** Höhe aller Seiten zusammen (Seiteneinheiten). */
+    val sheetHeight: Float get() = pageCount * format.height + (pageCount - 1) * gap
+
+    fun pageTop(k: Int): Float = k * (format.height + gap)
+
+    /** Seite, zu der die Höhe y gehört (Lücken zählen zur oberen Seite). */
+    fun pageAt(y: Float): Int = (y / (format.height + gap)).toInt().coerceIn(0, pageCount - 1)
+
+    fun pageOf(item: Item): Int {
+        val b = ItemRender.bounds(ItemRender.strokes(item))
+        return pageAt((b[1] + b[3]) / 2f)
+    }
+
+    /** Seitenstil wechseln: Elemente rutschen mit ihrer Seite, damit sie auf derselben Seite bleiben. */
+    fun changeStyle(style: PageStyle) {
+        if (style == pageStyle) return
+        val oldStep = format.height + gap
+        val newStep = format.height + gapFor(style)
+        for (i in items.indices) {
+            val b = ItemRender.bounds(ItemRender.strokes(items[i]))
+            val k = ((b[1] + b[3]) / 2f / oldStep).toInt().coerceIn(0, pageCount - 1)
+            if (k > 0) items[i] = items[i].transformed(Affine.translate(0f, k * (newStep - oldStep)))
+        }
+        pageStyle = style
+    }
     private var nextId = (items.maxOfOrNull { it.id } ?: 0L) + 1L
 
     fun newId(): Long = nextId++
@@ -181,6 +240,8 @@ class SketchDocument(
         d.writeInt(MAGIC)
         d.writeInt(VERSION)
         d.writeByte(format.ordinal)
+        d.writeInt(pageCount)
+        d.writeByte(pageStyle.ordinal)
         d.writeInt(items.size)
         for (item in items) {
             d.writeLong(item.id)
@@ -221,7 +282,12 @@ class SketchDocument(
 
     companion object {
         private const val MAGIC = 0x534B5A31 // "SKZ1"
-        private const val VERSION = 3
+        private const val VERSION = 4
+        const val PAGE_GAP = 28f
+
+        const val MAX_PAGES = 200
+
+        fun gapFor(style: PageStyle) = if (style == PageStyle.PAGES) PAGE_GAP else 0f
 
         fun readFrom(input: InputStream): SketchDocument {
             val d = DataInputStream(input.buffered())
@@ -229,6 +295,12 @@ class SketchDocument(
             val version = d.readInt()
             require(version <= VERSION) { "Skizzenformat $version wird nicht unterstützt" }
             val format = PageFormat.entries[d.readByte().toInt()]
+            var pages = 1
+            var style = PageStyle.PAGES
+            if (version >= 4) {
+                pages = d.readInt().coerceIn(1, MAX_PAGES)
+                style = PageStyle.entries.getOrElse(d.readByte().toInt()) { PageStyle.PAGES }
+            }
             val n = d.readInt()
             val list = ArrayList<Item>(n)
             repeat(n) {
@@ -271,7 +343,7 @@ class SketchDocument(
                     }
                 }
             }
-            return SketchDocument(format, list)
+            return SketchDocument(format, list, pages, style)
         }
     }
 }

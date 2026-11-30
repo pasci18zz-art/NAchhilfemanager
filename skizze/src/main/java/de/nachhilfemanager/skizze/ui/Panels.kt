@@ -1,6 +1,18 @@
 package de.nachhilfemanager.skizze.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import de.nachhilfemanager.skizze.model.PageStyle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -219,6 +231,77 @@ fun ColorPalette(colors: List<Int>, selected: Int, onColor: (Int) -> Unit, colum
     }
 }
 
+/** Pipetten-Knopf: Farbe von der Seite übernehmen. */
+@Composable
+fun PipetteButton(onPick: () -> Unit) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onPick)
+            .semantics { contentDescription = "Pipette" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(22.dp) { eyedropperGlyph(Color(0xFF3A3A3A)) }
+    }
+}
+
+/**
+ * Farbsätze wie in Samsung Notes: Name, Punkte und Pfeile zum Blättern (auch durch Wischen über die Farben),
+ * dazu die Pipette.
+ */
+@Composable
+fun ColorSets(vm: SketchViewModel, selected: Int, onColor: (Int) -> Unit, onPick: () -> Unit) {
+    val sets = SketchViewModel.COLOR_SETS
+    val set = vm.colorSet
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp)) {
+        Text(sets[set].first, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        sets.indices.forEach { i ->
+            val dot by animateDpAsState(if (i == set) 14.dp else 6.dp, tween(220, easing = OneUiEasing), label = "punkt")
+            Box(
+                Modifier.padding(horizontal = 2.dp).height(6.dp).width(dot).clip(CircleShape)
+                    .background(if (i == set) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        SmallArrow(Icons.Rounded.ChevronLeft, "Vorheriger Farbsatz", set > 0) { vm.selectColorSet(set - 1) }
+        SmallArrow(Icons.Rounded.ChevronRight, "Nächster Farbsatz", set < sets.size - 1) { vm.selectColorSet(set + 1) }
+        PipetteButton(onPick)
+    }
+    AnimatedContent(
+        targetState = set,
+        transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            (slideInHorizontally(tween(260, easing = OneUiEasing)) { it * dir / 3 } + fadeIn(tween(200))) togetherWith
+                (slideOutHorizontally(tween(260, easing = OneUiEasing)) { -it * dir / 3 } + fadeOut(tween(160)))
+        },
+        label = "farbsatz",
+        modifier = Modifier.pointerInput(set) {
+            var dx = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dx = 0f },
+                onDragEnd = {
+                    if (dx < -60f && set < sets.size - 1) vm.selectColorSet(set + 1)
+                    if (dx > 60f && set > 0) vm.selectColorSet(set - 1)
+                },
+            ) { _, amount -> dx += amount }
+        },
+    ) { s ->
+        ColorPalette(sets[s].second, selected, onColor)
+    }
+}
+
+@Composable
+private fun SmallArrow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(30.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.3f))
+    }
+}
+
 /** Farbspektrum: Sättigung/Helligkeit-Feld und Farbton-Leiste. */
 @Composable
 fun SpectrumPicker(color: Int, onColor: (Int) -> Unit) {
@@ -277,12 +360,16 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     ) {
         options.forEachIndexed { i, label ->
             val sel = i == selected
+            val bg by animateColorAsState(
+                if (sel) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                tween(220, easing = OneUiEasing), label = "segment",
+            )
             Box(
                 Modifier
                     .weight(1f)
                     .height(36.dp)
                     .clip(RoundedCornerShape(17.dp))
-                    .background(if (sel) MaterialTheme.colorScheme.surface else Color.Transparent)
+                    .background(bg)
                     .clickable(role = Role.RadioButton) { onSelect(i) }
                     .semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
@@ -326,15 +413,15 @@ fun PanelButton(label: String, modifier: Modifier = Modifier, danger: Boolean = 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PenPanel(vm: SketchViewModel) {
+fun PenPanel(vm: SketchViewModel, onPick: () -> Unit) {
     val c = vm.config
     val body = Color(0xFF5E6168)
-    PanelCard(372.dp, Modifier.testTag("menue_stift")) {
+    PanelCard(392.dp, Modifier.testTag("menue_stift")) {
         // Stiftarten wie in Samsung Notes (ausgewählter Stift steht höher)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
-            listOf(PenType.FUELLER, PenType.STIFT, PenType.BLEISTIFT, PenType.PINSEL).forEach { p ->
+            listOf(PenType.FUELLER, PenType.STIFT, PenType.BLEISTIFT, PenType.KALLIGRAFIE, PenType.PINSEL).forEach { p ->
                 val sel = c.penType == p
-                val lift by animateDpAsState(if (sel) 0.dp else 12.dp, label = "lift")
+                val lift by animateDpAsState(if (sel) 0.dp else 12.dp, tween(260, easing = OneUiEasing), label = "lift")
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -348,7 +435,7 @@ fun PenPanel(vm: SketchViewModel) {
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        p.label, fontSize = 12.sp,
+                        if (p == PenType.STIFT) "Kuli" else p.label, fontSize = 12.sp, maxLines = 1,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                         color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -356,26 +443,32 @@ fun PenPanel(vm: SketchViewModel) {
             }
         }
         HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        // Favoriten
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        // Favoriten: Stern speichert den aktuellen Stift (wie in Samsung Notes), lange drücken entfernt
+        val current = PenFavorite(c.penType, c.penColor, c.penSize)
+        val isFavorite = current in vm.favorites
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Favoriten", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
-            vm.favorites.forEach { f -> FavoriteChip(f, onClick = { vm.applyFavorite(f) }, onLongClick = { vm.removeFavorite(f) }) }
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                if (vm.favorites.isEmpty()) {
+                    Text("Stern antippen speichert diesen Stift", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                vm.favorites.forEach { f -> FavoriteChip(f, onClick = { vm.applyFavorite(f) }, onLongClick = { vm.removeFavorite(f) }) }
+            }
+            val starColor by animateColorAsState(if (isFavorite) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant, tween(220), label = "stern")
             Box(
                 Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                    .clickable { vm.addFavorite() }
-                    .semantics { contentDescription = "Als Favorit speichern" },
+                    .clickable { if (isFavorite) vm.removeFavorite(current) else vm.addFavorite() }
+                    .semantics { contentDescription = if (isFavorite) "Aus Favoriten entfernen" else "Als Favorit speichern" },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp)) }
+            ) { Glyph(24.dp) { starGlyph(starColor, filled = isFavorite) } }
         }
         Spacer(Modifier.height(6.dp))
         PanelSlider("Größe", c.penSize, 0.5f..14f, vm::setPenSize)
         StrokePreview(Color(c.penColor).copy(alpha = if (c.penType == PenType.BLEISTIFT) 0.75f else 1f), c.penSize)
-        SectionLabel("Farbe")
-        ColorPalette(SketchViewModel.PALETTE, c.penColor, vm::setPenColor)
+        ColorSets(vm, c.penColor, vm::setPenColor, onPick)
         HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
         SwitchRow("Formen automatisch korrigieren", c.autoShape, vm::setAutoShape, "Kreise, Rechtecke, Linien und Pfeile werden beim Loslassen sauber")
     }
@@ -399,17 +492,23 @@ private fun FavoriteChip(f: PenFavorite, onClick: () -> Unit, onLongClick: () ->
 }
 
 @Composable
-fun HighlighterPanel(vm: SketchViewModel) {
+fun HighlighterPanel(vm: SketchViewModel, onPick: () -> Unit) {
     val c = vm.config
-    PanelCard(360.dp, Modifier.testTag("menue_marker")) {
+    PanelCard(372.dp, Modifier.testTag("menue_marker")) {
         PanelSlider("Größe", c.highlighterSize, 4f..40f, vm::setHighlighterSize)
         PanelSlider("Deckkraft", c.highlighterAlpha, 0.15f..0.8f, vm::setHighlighterAlpha, format = { "${(it * 100).roundToInt()} %" }, step = 0.05f)
         StrokePreview(Color(ItemRender.withAlpha(c.highlighterColor, c.highlighterAlpha)), c.highlighterSize)
-        SectionLabel("Farbe")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel("Farbe")
+            Spacer(Modifier.weight(1f))
+            PipetteButton(onPick)
+        }
         ColorPalette(SketchViewModel.HIGHLIGHTER_COLORS + SketchViewModel.PALETTE.drop(4).take(10), c.highlighterColor, vm::setHighlighterColor)
+        HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        SwitchRow("Gerade Linien", c.highlighterStraight, vm::setHighlighterStraight, "Jeder Strich wird gerade – zum Markieren von Text")
         Text(
-            "Durchsichtig – die Schrift darunter bleibt lesbar. Am Ende halten = gerade Linie.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+            "Durchsichtig – die Schrift darunter bleibt lesbar.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
         )
     }
 }
@@ -442,7 +541,7 @@ fun SelectPanel(vm: SketchViewModel, onSelectAll: () -> Unit, onPaste: () -> Uni
 }
 
 @Composable
-fun ShapesPanel(vm: SketchViewModel) {
+fun ShapesPanel(vm: SketchViewModel, onPick: () -> Unit) {
     val c = vm.config
     PanelCard(380.dp, Modifier.testTag("menue_formen")) {
         ShapeTool.entries.chunked(5).forEach { row ->
@@ -467,7 +566,7 @@ fun ShapesPanel(vm: SketchViewModel) {
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         PanelSlider("Linie", c.shapeWidth, 0.5f..12f, vm::setShapeWidth)
-        ColorPalette(SketchViewModel.PALETTE, c.shapeColor, vm::setShapeColor)
+        ColorSets(vm, c.shapeColor, vm::setShapeColor, onPick)
         SectionLabel("Füllung (Rechteck, Ellipse, Dreieck, Raute)")
         FillChooser(vm.fillBase, vm.fillAlpha) { base, alpha -> vm.setFill(base, alpha) }
     }
@@ -533,12 +632,78 @@ fun LaserPanel(vm: SketchViewModel) {
 
 /** Seiteneinstellungen: Hintergrund und Format. */
 @Composable
-fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit) {
-    PanelCard(320.dp, Modifier.testTag("menue_seite")) {
-        SectionLabel("Hintergrund (nur in dieser App)")
-        Segmented(listOf("Leer", "Kariert", "Liniert", "Punkte"), vm.background.ordinal) { vm.selectBackground(PageBackground.entries[it]) }
+fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastPage: () -> Unit) {
+    PanelCard(392.dp, Modifier.testTag("menue_seite")) {
+        SectionLabel("Seitenvorlage (nur in dieser App)")
+        PageBackground.entries.chunked(6).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                row.forEach { bg ->
+                    val sel = vm.background == bg
+                    val ring by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, tween(200), label = "vorlage")
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.RadioButton) { vm.selectBackground(bg) }
+                            .padding(vertical = 4.dp)
+                            .semantics { contentDescription = bg.label },
+                    ) {
+                        TemplatePreview(
+                            bg, Color(vm.pageColor),
+                            Modifier.width(40.dp).height(54.dp).border(if (sel) 2.dp else 1.dp, ring, RoundedCornerShape(5.dp)).clip(RoundedCornerShape(5.dp)),
+                        )
+                        Text(bg.label, fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        SectionLabel("Papierfarbe")
+        Row { SketchViewModel.PAPER_COLORS.forEach { pc -> Swatch(Color(pc), pc == vm.pageColor, size = 26.dp) { vm.selectPageColor(pc) } } }
+        SectionLabel("Seitenstil")
+        Segmented(PageStyle.entries.map { it.label }, vm.pageStyle.ordinal) { vm.changePageStyle(PageStyle.entries[it]) }
         SectionLabel("Seitenformat")
         Segmented(listOf("Hochformat", "Querformat"), vm.format.ordinal) { onFormat(PageFormat.entries[it]) }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (vm.pageCount == 1) "1 Seite" else "${vm.pageCount} Seiten",
+                fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
+            PanelButton("Entfernen", enabled = vm.pageCount > 1, onClick = onRemoveLastPage)
+            Spacer(Modifier.width(8.dp))
+            PanelButton("+ Seite", onClick = vm::addPage)
+        }
+    }
+}
+
+/** Kleine Vorschau einer Seitenvorlage. */
+@Composable
+fun TemplatePreview(bg: PageBackground, paper: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.background(paper)) {
+        val w = size.width; val h = size.height
+        val line = Color(0xFFC9D3E3); val st = 1f
+        fun hl(gap: Float, from: Float = gap, x0: Float = 0f) { var y = from; while (y < h) { drawLine(line, Offset(x0, y), Offset(w, y), st); y += gap } }
+        fun vl(gap: Float) { var x = gap; while (x < w) { drawLine(line, Offset(x, 0f), Offset(x, h), st); x += gap } }
+        val g = w / 7f
+        when (bg) {
+            PageBackground.PLAIN -> Unit
+            PageBackground.GRID -> { hl(g); vl(g) }
+            PageBackground.GRID_SMALL -> { hl(g / 2); vl(g / 2) }
+            PageBackground.LINES -> hl(g * 1.3f)
+            PageBackground.LINES_NARROW -> hl(g)
+            PageBackground.LINES_MARGIN -> { hl(g * 1.3f, g * 2.5f); drawLine(Color(0xFFF2A7A7), Offset(g * 1.6f, 0f), Offset(g * 1.6f, h), st) }
+            PageBackground.DOTS -> { var y = g; while (y < h) { var x = g; while (x < w) { drawCircle(Color(0xFFB0BBCC), 1.4f, Offset(x, y)); x += g }; y += g } }
+            PageBackground.ISO_DOTS -> { var y = g; var r = 0; while (y < h) { var x = if (r % 2 == 1) g / 2 else g; while (x < w) { drawCircle(Color(0xFFB0BBCC), 1.4f, Offset(x, y)); x += g }; y += g * 0.87f; r++ } }
+            PageBackground.CORNELL -> {
+                hl(g * 1.1f, g * 2f, w * 0.3f)
+                drawLine(Color(0xFF9DB4D6), Offset(0f, g * 1.4f), Offset(w, g * 1.4f), 1.5f)
+                drawLine(Color(0xFF9DB4D6), Offset(w * 0.28f, g * 1.4f), Offset(w * 0.28f, h * 0.8f), 1.5f)
+                drawLine(Color(0xFF9DB4D6), Offset(0f, h * 0.8f), Offset(w, h * 0.8f), 1.5f)
+            }
+            PageBackground.MUSIC -> { var y = g * 1.2f; while (y + g < h) { for (l in 0 until 5) drawLine(Color(0xFFA9B3C2), Offset(g / 2, y + l * g / 5), Offset(w - g / 2, y + l * g / 5), st); y += g * 1.6f } }
+            PageBackground.MILLIMETER -> { hl(g / 2); vl(g / 2); hl(g * 2); vl(g * 2) }
+            PageBackground.TODO -> { hl(g * 1.4f, g * 2f); var y = g * 1.1f; while (y < h) { drawRect(Color(0xFF9AA6B8), Offset(g * 0.6f, y), androidx.compose.ui.geometry.Size(g * 0.6f, g * 0.6f), style = Stroke(1f)); y += g * 1.4f } }
+        }
     }
 }
 

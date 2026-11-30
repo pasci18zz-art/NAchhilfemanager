@@ -11,18 +11,29 @@ Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben u
 | ![Formen](../docs/screenshots/skizze_formen.png) | ![Auswahl](../docs/screenshots/skizze_auswahl.png) |
 | **Schrift-Assistent** | **Schreibfeld** |
 | ![Assistent](../docs/screenshots/skizze_assistent.png) | ![Schreibfeld](../docs/screenshots/skizze_schreibfeld.png) |
+| **Seiten: 12 Vorlagen, Papierfarbe, Seitenstil** | **Einstellungen im One-UI-Stil** |
+| ![Seiten](../docs/screenshots/skizze_seiten.png) | ![Einstellungen](../docs/screenshots/skizze_einstellungen.png) |
+| **Werkzeugleiste unten, Menü öffnet darüber** | |
+| ![Leiste unten](../docs/screenshots/skizze_leiste_unten.png) | |
+
+Skizzenblock ist eine **eigene App** mit eigenem Namen, Logo und eigenen Symbolen. Bedienung, Aufbau, Einstellungen
+und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzeichen werden nicht verwendet.
 
 ## Installation
 
-`apk/Skizzenblock-1.2.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.3.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
 ## Aufbau
 
-**Titelzeile** (rechts, wie in Samsung Notes): Lesemodus · Seite (Hintergrund und Format) ·
-**In Samsung Notes öffnen** · Vollbild · Menü ⋮ (Als Bild kopieren, Teilen, Einfügen, Mit Finger
-zeichnen, Formen als Samsung-Formen (Test), Alles löschen, Hilfe).
+**Titelzeile:** links das Skizzenblock-Logo, rechts wie in Samsung Notes: Lesemodus · Seite (Vorlage,
+Papierfarbe, Seitenstil, Format, Seiten) · **In Samsung Notes öffnen** · Vollbild · Menü ⋮ (Als Bild
+kopieren, Teilen, Einfügen, Seite hinzufügen, Seitenvorlage, Mit Finger zeichnen, Alles löschen,
+**Einstellungen**, Hilfe).
+
+**Werkzeugleiste** oben (Standard) oder unten, umschaltbar in den Einstellungen. Unten öffnen sich die
+Werkzeug-Menüs nach oben.
 
 **Werkzeugleiste:**
 
@@ -35,14 +46,19 @@ zeichnen, Formen als Samsung-Formen (Test), Alles löschen, Hilfe).
 | Zusatz | **In Text** · **Schrift-Assistent (A)** · **Schreibfeld** · **Laserpointer** · **Zoom-Sperre** |
 
 **Ein Werkzeug nochmal antippen** (oder lange drücken) öffnet seine Einstellungen, wie in Samsung Notes.
+Die Menüs wachsen mit einer kurzen Bewegung aus dem Werkzeug heraus (One-UI-Kurve: schnell an, sanft aus).
+Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
 
 ## Werkzeuge
 
-- **Stift:** Füller (druckempfindlich), Kugelschreiber, Bleistift und Pinsel (stark druckempfindlich,
-  spitz zulaufend). Dazu Größe mit Vorschau, Farbpalette mit Farbspektrum und **Favoriten**: „+“
-  speichert Stiftart, Farbe und Größe, lange drücken entfernt einen Favoriten. Außerdem der Schalter
-  „Formen automatisch korrigieren“.
-- **Textmarker:** Größe, **Deckkraft**, Farben. Er ist **durchsichtig**, die Schrift darunter bleibt
+- **Stift:** Füller (druckempfindlich), Kugelschreiber, Bleistift, **Kalligrafie** (Breite hängt von
+  der Schreibrichtung ab, wie bei einer schrägen, flachen Spitze) und Pinsel (stark druckempfindlich,
+  spitz zulaufend). Dazu Größe mit Vorschau und **Favoriten**: Der **Stern** speichert Stiftart, Farbe
+  und Größe, lange drücken entfernt einen Favoriten. **Farbsätze** (Standard, Pastell, Kräftig) lassen
+  sich mit den Pfeilen oder durch Wischen wechseln. Dazu kommen das Farbspektrum und die **Pipette**
+  (Element antippen übernimmt seine Farbe). Außerdem der Schalter „Formen automatisch korrigieren“.
+- **Textmarker:** Größe, **Deckkraft**, Farben, Pipette und **„Gerade Linien“** (jeder Strich wird
+  gerade, fast waagerechte ganz waagerecht). Er ist **durchsichtig**, die Schrift darunter bleibt
   lesbar, auch in Samsung Notes.
 - **Radierer:** Strich-Radierer oder Bereichs-Radierer, Größe, „Nur Textmarker radieren“, „Formen auch
   radieren“ und „Alles löschen“ (mit Rückfrage). Text und Formen sind normalerweise geschützt.
@@ -50,14 +66,43 @@ zeichnen, Formen als Samsung-Formen (Test), Alles löschen, Hilfe).
 - **Auswahl:** Lasso oder Rechteck, Alles auswählen, Einfügen. Ausgewähltes lässt sich verschieben,
   an den Ecken skalieren und oben am runden Griff drehen. Die **Kantengriffe** ändern Breite und Höhe
   einzeln. Die Aktionsleiste über der Auswahl bietet Kopieren, Ausschneiden, Duplizieren, Löschen,
-  **Stil** (Farbe und Strichstärke), Füllung, Pfeilspitzen, Punkt +, In Text, Begradigen, Nach vorne
-  und Nach hinten.
+  **Stil ändern** (Farbe und Strichstärke), Füllung, Pfeilspitzen, Punkt +, **In Text umwandeln**,
+  **Begradigen**, Nach vorne und Nach hinten.
 - **Formen:** Linie, Pfeil, Doppelpfeil, Kurve, Kurvenpfeil, Rechteck, Ellipse, Dreieck, Raute,
   Koordinatensystem. Dazu Linienfarbe und -breite und eine **Füllung mit Deckkraft**. Füllungen sind
   standardmäßig durchsichtig, Linien und Text darunter bleiben sichtbar.
 - **Laserpointer:** Ein farbiger Punkt mit kurzer Spur zeigt auf Dinge. Es wird nichts gespeichert.
 - **Zoom-Sperre:** Finger verschieben und zoomen die Seite nicht mehr.
 - **Lesemodus:** Nichts lässt sich versehentlich verändern.
+
+## Schreibgefühl
+
+- **Schnelles Schreiben** (Standard an): Der entstehende Strich wird direkt in den angezeigten Bildpuffer
+  gezeichnet (androidx.graphics „Front Buffer“). Für Bleistift und Textmarker sagt eine
+  Bewegungsvorhersage (androidx „Motion Prediction“) das nächste Stück voraus. Beides verkürzt die
+  Verzögerung zwischen Stiftspitze und Strich. Flackert etwas, lässt es sich in den Einstellungen
+  ausschalten.
+- **Stiftvorschau:** Schwebt der S Pen über der Seite, zeigt ein Punkt Farbe und Größe des Stifts bzw.
+  den Radierkreis (S-Pen-Taste gedrückt = Radierer).
+- Handballen werden ignoriert, Finger verschieben und zoomen (zwei Finger), Doppeltippen zoomt.
+
+## Seiten
+
+- **Mehrere Seiten** untereinander. „+ Seite hinzufügen“ steht unter der letzten Seite, im Seiten-Menü
+  und im Menü ⋮. „Entfernen“ löscht die letzte Seite (mit Rückfrage, wenn etwas darauf steht).
+- **Seitenstil** wie in Samsung Notes: **Einzelne Seiten** (mit Abstand) oder **Endlos scrollen** (eine
+  durchgehende Seite, die beim Weiterschreiben unten von selbst wächst).
+- **12 Seitenvorlagen:** Leer, Kariert, Liniert, Punkte, Kariert fein, Liniert eng, Mit Rand, Cornell,
+  Notenlinien, Millimeter, Iso-Punkte, Checkliste. Die Vorlage ist nur Hilfe in dieser App.
+- **Papierfarbe:** sechs helle Farben. Sie wird auch an Samsung Notes übergeben.
+- Hoch- oder Querformat. Beim Wechsel bleibt jedes Element auf seiner Seite.
+
+## Einstellungen
+
+Menü ⋮ → **Einstellungen** (aufgebaut wie die One-UI-Einstellungen): Schnelles Schreiben, Stiftvorschau,
+Mit Finger zeichnen, Formen automatisch korrigieren, Gerade Textmarker-Linien, Seitenstil, Papierfarbe,
+Position der Werkzeugleiste, Hinweis nach dem Öffnen in Samsung Notes, Formen als Samsung-Formen (Test)
+und Infos zur App.
 
 ## Zeichnen und halten, Formen bearbeiten
 
@@ -95,7 +140,8 @@ einen hinzu.
 ## Nach Samsung Notes übertragen
 
 1. **In Samsung Notes öffnen** (Blatt-mit-Pfeil-Symbol oben) erzeugt eine Samsung-Notes-Datei
-   (`.sdocx`) und öffnet sie dort als neue Notiz.
+   (`.sdocx`) und öffnet sie dort als neue Notiz. Jede Seite wird eine eigene Seite in Samsung Notes
+   (leere Seiten am Ende fallen weg), mit der gewählten Papierfarbe.
 2. In Samsung Notes mit dem Lasso auswählen, kopieren und in die Ziel-Notiz einfügen.
 
 Jede übertragene Skizze liegt zusätzlich unter **Download/Skizzenblock**. Falls Samsung Notes sich
@@ -104,7 +150,7 @@ nicht direkt öffnen lässt: In **Eigene Dateien** in diesen Ordner gehen und di
 | In der App | In Samsung Notes |
 |---|---|
 | Kugelschreiber | Stift (InkPen2), gleiche Breite |
-| Füller, Pinsel | Stift-Striche in Stücken mit je eigener Breite |
+| Füller, Pinsel, Kalligrafie | Stift-Striche in Stücken mit je eigener Breite |
 | Bleistift | Bleistift (Pencil2) |
 | Textmarker | **Textmarker (Marker3), durchsichtig** |
 | Form, Pfeil, Doppelpfeil, Kurve | **ein** Strich je Form; Pfeilspitzen gehören zum selben Strich |
@@ -129,7 +175,10 @@ Die Kontrollpunkte gibt es nur in dieser App. In Samsung Notes sind Formen Stric
   Lesemodus und Schreibfeld, dazu Bildschirmfotos.
 - **Neu und unsicher:** Wie Samsung Notes den Textmarker (Marker3) und als Form markierte Striche
   darstellt, beruht auf dem rekonstruierten Dateiformat. Die Feldanordnung stimmt mit Samsungs
-  Beispieldateien überein, gezeigt wurde es auf einem Gerät aber nicht.
+  Beispieldateien überein, gezeigt wurde es auf einem Gerät aber nicht. Dasselbe gilt für **mehrere
+  Seiten** und die **Papierfarbe** in der Datei.
+- **Schnelles Schreiben** nutzt eine Grafik-Schnittstelle, die es in Tests ohne Gerät nicht gibt. Dort
+  wurde nur der normale Weg geprüft. Bei Problemen in den Einstellungen ausschalten.
 - Die Symbole sind eigene, im Stil von Samsung Notes gezeichnet. Samsungs Grafiken dürfen nicht
   verwendet werden.
 - Tastatur-Text, Bilder und KI-Funktionen von Samsung Notes gibt es nicht. Sie wären durchgestrichen
@@ -154,6 +203,7 @@ Inhalt, einmal mit Form-Markierung). Zum Prüfen auf dem Tablet in „Eigene Dat
 
 ## Lizenzen
 
+- Schnelles Schreiben: AndroidX Graphics (Low Latency) und AndroidX Input Motion Prediction.
 - Samsung-Notes-Writer: Kotlin-Portierung von [drawconvert](https://github.com/AZP3001/drawconvert)
   (MIT), siehe `src/main/assets/licenses/drawconvert-MIT.txt`.
 - Einstrichige Schrift „EMS Readability“ (SIL Open Font License), siehe

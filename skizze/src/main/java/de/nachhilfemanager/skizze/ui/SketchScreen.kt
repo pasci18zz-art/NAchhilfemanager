@@ -102,6 +102,21 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.graphics.TransformOrigin
+import android.view.SurfaceView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -142,11 +157,17 @@ fun SketchScreen(
     var view by remember { mutableStateOf<SketchView?>(null) }
     var openPanel by remember { mutableStateOf<Panel?>(null) }
     val anchors = remember { mutableStateMapOf<Panel, Float>() }
-    var toolbarBottom by remember { mutableStateOf(0f) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
     var confirmClear by remember { mutableStateOf(false) }
     var pendingFormat by remember { mutableStateOf<PageFormat?>(null) }
     var showHelp by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var confirmRemovePage by remember { mutableStateOf(false) }
+    var lastPanel by remember { mutableStateOf<Panel?>(null) }
+    if (openPanel != null) lastPanel = openPanel
+    // Ränder der Leisten (px im Wurzel-Layout): Pop-ups öffnen darunter bzw. darüber
+    var topBarsBottom by remember { mutableStateOf(0f) }
+    var bottomBarTop by remember { mutableStateOf(Float.NaN) }
     var fullscreen by remember { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf<List<InkItem>?>(null) }
     var recognize by remember { mutableStateOf<List<InkItem>?>(null) }
@@ -164,6 +185,13 @@ fun SketchScreen(
     fun onTool(t: Tool) {
         if (vm.config.tool == t) openPanel = if (openPanel == toolPanel(t)) null else toolPanel(t)
         else { vm.selectTool(t); openPanel = null }
+    }
+
+    fun startPick() { openPanel = null; vm.startColorPick() }
+
+    fun removeLastPage() {
+        openPanel = null
+        if (vm.itemsOnLastPage() > 0) confirmRemovePage = true else vm.removeLastPage()
     }
 
     fun startToText() {
@@ -186,8 +214,23 @@ fun SketchScreen(
             .background(MaterialTheme.colorScheme.background)
             .onSizeChanged { rootSize = it },
     ) {
+        val toolRow = @Composable { m: Modifier ->
+            ToolRow(
+                vm = vm,
+                openPanel = openPanel,
+                fullscreen = fullscreen,
+                onTool = ::onTool,
+                onLongTool = { t -> if (vm.config.tool != t) vm.selectTool(t); openPanel = toolPanel(t) },
+                onAnchor = { p, x -> anchors[p] = x },
+                onToText = ::startToText,
+                onAssist = { openPanel = if (openPanel == Panel.ASSIST) null else Panel.ASSIST },
+                onExitFullscreen = { fullscreen = false },
+                modifier = m,
+            )
+        }
+        val barsAtBottom = vm.toolbarBottom && !vm.config.readMode
         Column(Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.onGloballyPositioned { topBarsBottom = it.positionInRoot().y + it.size.height }) {
                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                     if (!fullscreen) TopBar(
                         vm = vm, busy = busy, actions = actions,
@@ -202,19 +245,9 @@ fun SketchScreen(
                         onClear = { confirmClear = true },
                         onFullscreen = { fullscreen = true; openPanel = null },
                         onHelp = { showHelp = true },
+                        onSettings = { openPanel = null; showSettings = true },
                     )
-                    if (!vm.config.readMode) ToolRow(
-                        vm = vm,
-                        openPanel = openPanel,
-                        fullscreen = fullscreen,
-                        onTool = ::onTool,
-                        onLongTool = { t -> if (vm.config.tool != t) vm.selectTool(t); openPanel = toolPanel(t) },
-                        onAnchor = { p, x -> anchors[p] = x },
-                        onToText = ::startToText,
-                        onAssist = { openPanel = if (openPanel == Panel.ASSIST) null else Panel.ASSIST },
-                        onExitFullscreen = { fullscreen = false },
-                        modifier = Modifier.onGloballyPositioned { toolbarBottom = it.positionInRoot().y + it.size.height },
-                    ) else Spacer(Modifier.height(1.dp).onGloballyPositioned { toolbarBottom = it.positionInRoot().y })
+                    if (!vm.config.readMode && !barsAtBottom) toolRow(Modifier)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 }
             }
@@ -224,22 +257,36 @@ fun SketchScreen(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(if (barsAtBottom) WindowInsetsSides.Horizontal else WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize().clipToBounds().testTag("zeichenflaeche"),
                     factory = { ctx ->
-                        SketchView(ctx).apply {
+                        val sketch = SketchView(ctx).apply {
                             document = vm.document
                             listener = object : SketchView.Listener {
                                 override fun onEdited() = vm.onEdited()
                                 override fun onSelectionChanged(info: SelectionInfo?) = vm.onSelectionChanged(info)
+                                override fun onColorPicked(color: Int) = vm.colorPicked(color)
+                                override fun onAddPage() = vm.addPage()
                             }
-                            view = this
+                        }
+                        view = sketch
+                        FrameLayout(ctx).apply {
+                            addView(sketch, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                            // Schnelles Schreiben: durchsichtige Ebene über der Zeichenfläche für den entstehenden Strich
+                            if (WetInk.supported) runCatching {
+                                val surface = SurfaceView(ctx)
+                                addView(surface, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                                sketch.wetInk = WetInk(surface)
+                            }
                         }
                     },
-                    update = { v ->
+                    onRelease = { view?.wetInk?.release() },
+                    update = { _ ->
+                        val v = view ?: return@AndroidView
                         v.config = vm.config
+                        v.pageColor = vm.pageColor
                         v.background = vm.background
                         v.darkSurroundings = dark
                         val version = vm.version
@@ -260,54 +307,115 @@ fun SketchScreen(
                     WritingPad(vm, view, Modifier.align(Alignment.BottomCenter))
                 }
 
+                // Pipette aktiv: Hinweis oben (wie die Hinweise in Samsung Notes)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = vm.config.pickColor,
+                    enter = slideInVertically(tween(ONE_UI_MEDIUM, easing = OneUiEasing)) { -it } + fadeIn(tween(ONE_UI_SHORT)),
+                    exit = slideOutVertically(tween(ONE_UI_SHORT)) { -it } + fadeOut(tween(160)),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                ) {
+                    Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 6.dp) {
+                        Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Glyph(20.dp) { eyedropperGlyph(Color.White) }
+                            Spacer(Modifier.width(10.dp))
+                            Text("Element antippen, um seine Farbe zu übernehmen", color = MaterialTheme.colorScheme.inverseOnSurface, fontSize = 14.sp)
+                            TextButton(onClick = vm::cancelColorPick) { Text("Abbrechen", color = MaterialTheme.colorScheme.inversePrimary) }
+                        }
+                    }
+                }
+
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+            }
+            if (barsAtBottom) Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.onGloballyPositioned { bottomBarTop = it.positionInRoot().y },
+            ) {
+                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                    toolRow(Modifier)
+                }
             }
         }
 
-        // --- Werkzeug-Pop-up (unter dem Werkzeug, wie in Samsung Notes) ---
-        openPanel?.let { panel ->
+        // --- Werkzeug-Pop-up (am Werkzeug, wie in Samsung Notes; Leiste unten → Pop-up darüber) ---
+        val fromBottom = barsAtBottom && openPanel != Panel.PAGE && !bottomBarTop.isNaN()
+        val dismissTop = topBarsBottom
+        val dismissBottom = if (barsAtBottom && !bottomBarTop.isNaN()) bottomBarTop else rootSize.height.toFloat()
+        if (openPanel != null) {
             // Tippen außerhalb schließt das Pop-up; die Leisten bleiben bedienbar
             Box(
                 Modifier
-                    .offset { IntOffset(0, toolbarBottom.roundToInt()) }
-                    .fillMaxSize()
-                    .pointerInput(panel) { detectTapGestures { openPanel = null } },
+                    .offset { IntOffset(0, dismissTop.roundToInt()) }
+                    .fillMaxWidth()
+                    .height(with(density) { (dismissBottom - dismissTop).coerceAtLeast(0f).toDp() })
+                    .pointerInput(openPanel) { detectTapGestures { openPanel = null } },
             )
+        }
+        lastPanel?.let { panel ->
             val panelWidth = when (panel) {
-                Panel.PEN -> 372.dp
-                Panel.HIGHLIGHTER -> 360.dp
+                Panel.PEN, Panel.PAGE -> 392.dp
+                Panel.HIGHLIGHTER -> 372.dp
                 Panel.ERASER, Panel.ASSIST -> 340.dp
-                Panel.SELECT, Panel.PAGE -> 320.dp
+                Panel.SELECT -> 320.dp
                 Panel.SHAPES -> 380.dp
                 Panel.LASER -> 300.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
+            val gapPx = with(density) { 8.dp.toPx() }
             val cx = anchors[panel] ?: (rootSize.width / 2f)
             val x = (cx - wPx / 2).coerceIn(margin, (rootSize.width - wPx - margin).coerceAtLeast(margin))
-            val y = toolbarBottom + with(density) { 8.dp.toPx() }
-            val maxH = with(density) { (rootSize.height - y - margin).coerceAtLeast(200f).toDp() }
+            val bottomMode = barsAtBottom && panel != Panel.PAGE && !bottomBarTop.isNaN()
+            val top = topBarsBottom + gapPx
+            val maxH = with(density) {
+                (if (bottomMode) bottomBarTop - gapPx - topBarsBottom - margin else rootSize.height - top - margin).coerceAtLeast(200f).toDp()
+            }
+            // Pop-up wächst aus dem Werkzeug heraus (One UI: schnell an, sanft aus)
+            val origin = TransformOrigin(((cx - x) / wPx).coerceIn(0f, 1f), if (bottomMode) 1f else 0f)
             Box(
                 Modifier
-                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                    .heightIn(max = maxH)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxSize()
+                    .padding(bottom = with(density) { if (bottomMode) (rootSize.height - bottomBarTop + gapPx).coerceAtLeast(0f).toDp() else 0.dp }),
             ) {
-                when (panel) {
-                    Panel.PEN -> PenPanel(vm)
-                    Panel.HIGHLIGHTER -> HighlighterPanel(vm)
-                    Panel.ERASER -> EraserPanel(vm) { openPanel = null; confirmClear = true }
-                    Panel.SELECT -> SelectPanel(
-                        vm,
-                        onSelectAll = { openPanel = null; view?.selectAll() },
-                        onPaste = { openPanel = null; view?.paste(vm.clipboard) },
-                    )
-                    Panel.SHAPES -> ShapesPanel(vm)
-                    Panel.ASSIST -> AssistPanel(vm, hasSelection = vm.selection != null, onStraighten = ::startCleanup, onToText = ::startToText)
-                    Panel.LASER -> LaserPanel(vm)
-                    Panel.PAGE -> PagePanel(vm) { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) }
+                AnimatedVisibility(
+                    visible = openPanel != null,
+                    enter = fadeIn(tween(160)) + scaleIn(tween(ONE_UI_MEDIUM, easing = OneUiEasing), initialScale = 0.88f, transformOrigin = origin),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(ONE_UI_SHORT, easing = OneUiEasing), targetScale = 0.94f, transformOrigin = origin),
+                    modifier = Modifier
+                        .align(if (bottomMode) Alignment.BottomStart else Alignment.TopStart)
+                        .offset { IntOffset(x.roundToInt(), if (bottomMode) 0 else top.roundToInt()) },
+                ) {
+                    Box(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState())) {
+                        when (panel) {
+                            Panel.PEN -> PenPanel(vm, onPick = ::startPick)
+                            Panel.HIGHLIGHTER -> HighlighterPanel(vm, onPick = ::startPick)
+                            Panel.ERASER -> EraserPanel(vm) { openPanel = null; confirmClear = true }
+                            Panel.SELECT -> SelectPanel(
+                                vm,
+                                onSelectAll = { openPanel = null; view?.selectAll() },
+                                onPaste = { openPanel = null; view?.paste(vm.clipboard) },
+                            )
+                            Panel.SHAPES -> ShapesPanel(vm, onPick = ::startPick)
+                            Panel.ASSIST -> AssistPanel(vm, hasSelection = vm.selection != null, onStraighten = ::startCleanup, onToText = ::startToText)
+                            Panel.LASER -> LaserPanel(vm)
+                            Panel.PAGE -> PagePanel(
+                                vm,
+                                onFormat = { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) },
+                                onRemoveLastPage = ::removeLastPage,
+                            )
+                        }
+                    }
                 }
             }
+        }
+
+        // --- Einstellungen (One UI: neue Seite schiebt sich von rechts herein) ---
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInHorizontally(tween(ONE_UI_MEDIUM + 60, easing = OneUiEasing)) { it / 3 } + fadeIn(tween(ONE_UI_SHORT)),
+            exit = slideOutHorizontally(tween(ONE_UI_MEDIUM, easing = OneUiEasing)) { it / 3 } + fadeOut(tween(180)),
+        ) {
+            SettingsScreen(vm, version = appVersion(), onClose = { showSettings = false })
         }
     }
 
@@ -319,6 +427,17 @@ fun SketchScreen(
             text = { Text("Alle Striche, Formen und Texte dieser Seite werden entfernt. Mit „Rückgängig“ holst du sie zurück.") },
             confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Abbrechen") } },
+        )
+    }
+
+    if (confirmRemovePage) {
+        val n = vm.itemsOnLastPage()
+        AlertDialog(
+            onDismissRequest = { confirmRemovePage = false },
+            title = { Text("Letzte Seite entfernen?") },
+            text = { Text("Auf der letzten Seite ${if (n == 1) "liegt 1 Element" else "liegen $n Elemente"}. Sie ${if (n == 1) "wird" else "werden"} mit entfernt. Mit „Rückgängig“ holst du sie zurück.") },
+            confirmButton = { TextButton(onClick = { vm.removeLastPage(); confirmRemovePage = false }) { Text("Entfernen", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmRemovePage = false }) { Text("Abbrechen") } },
         )
     }
 
@@ -398,13 +517,17 @@ private fun TopBar(
     onClear: () -> Unit,
     onFullscreen: () -> Unit,
     onHelp: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val ic = MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier.fillMaxWidth().height(60.dp).padding(start = 24.dp, end = 10.dp),
+        Modifier.fillMaxWidth().height(60.dp).padding(start = 18.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Eigenes Logo: zeigt, dass dies „Skizzenblock“ ist und nicht Samsung Notes
+        AppLogo(30.dp, Modifier.semantics { contentDescription = "Skizzenblock-Logo" })
+        Spacer(Modifier.width(12.dp))
         Text(
             "Skizzenblock",
             fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
@@ -426,10 +549,12 @@ private fun TopBar(
                 MenuEntry("Teilen", enabled = !vm.empty) { menu = false; actions.share() }
                 MenuEntry("Einfügen", enabled = vm.clipboard.isNotEmpty()) { menu = false; onPaste() }
                 MenuDivider()
+                MenuEntry("Seite hinzufügen") { menu = false; vm.addPage() }
+                MenuEntry("Seitenvorlage") { menu = false; onPage() }
                 MenuSwitch("Mit Finger zeichnen", !vm.config.stylusOnly) { vm.changeStylusOnly(!vm.config.stylusOnly) }
-                MenuSwitch("Formen als Samsung-Formen (Test)", vm.markShapes) { vm.changeMarkShapes(!vm.markShapes) }
                 MenuDivider()
                 MenuEntry("Alles löschen", enabled = !vm.empty, danger = true) { menu = false; onClear() }
+                MenuEntry("Einstellungen") { menu = false; onSettings() }
                 MenuEntry("So funktioniert's") { menu = false; onHelp() }
             }
         }
@@ -626,12 +751,16 @@ private fun ToolButton(
     modifier: Modifier = Modifier,
     glyph: DrawScope.() -> Unit,
 ) {
+    val bg by animateColorAsState(
+        if (selected || panelOpen) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0f),
+        tween(ONE_UI_SHORT, easing = OneUiEasing), label = "werkzeug",
+    )
     Box(
         modifier
             .padding(horizontal = 3.dp)
             .size(50.dp)
             .clip(CircleShape)
-            .background(if (selected || panelOpen) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .background(bg)
             .combinedClickable(role = Role.RadioButton, onClick = onClick, onLongClick = onLongClick)
             .semantics { contentDescription = label }
             .testTag("werkzeug_${tool.name}"),
@@ -650,7 +779,11 @@ private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
             .semantics { contentDescription = "Farbe" },
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) Box(Modifier.size(34.dp).border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f), CircleShape))
+        val ring by animateColorAsState(
+            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (selected) 0.55f else 0f),
+            tween(ONE_UI_SHORT, easing = OneUiEasing), label = "farbring",
+        )
+        Box(Modifier.size(34.dp).border(2.dp, ring, CircleShape))
         Box(Modifier.size(26.dp).clip(CircleShape).background(color).border(0.6.dp, Color.Black.copy(alpha = 0.12f), CircleShape))
     }
 }
@@ -658,12 +791,16 @@ private fun ColorDot(color: Color, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit) {
     val thickness = listOf(2.5.dp, 3.5.dp, 4.8.dp)[index]
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0f),
+        tween(ONE_UI_SHORT, easing = OneUiEasing), label = "staerke",
+    )
     Box(
         Modifier
             .padding(horizontal = 2.dp)
             .size(width = 42.dp, height = 40.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .background(bg)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = "Strichstärke ${index + 1}" },
         contentAlignment = Alignment.Center,
@@ -711,13 +848,13 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
                     BarAction(Icons.Rounded.ContentCut, "Ausschneiden") { view?.let { vm.copyToClipboard(it.selectedItems()); it.deleteSelection() } }
                     BarAction(Icons.Rounded.CopyAll, "Duplizieren") { view?.duplicateSelection() }
                     BarAction(Icons.Rounded.Delete, "Löschen") { view?.deleteSelection() }
-                    BarAction(Icons.Rounded.Palette, "Stil", active = expanded == "stil") { expanded = if (expanded == "stil") null else "stil" }
+                    BarAction(Icons.Rounded.Palette, "Stil ändern", active = expanded == "stil") { expanded = if (expanded == "stil") null else "stil" }
                     if (sel.canFill) BarAction(Icons.Rounded.FormatColorFill, "Füllung", active = expanded == "fuellung") {
                         expanded = if (expanded == "fuellung") null else "fuellung"
                     }
                     if (sel.canArrow) BarAction(Icons.Rounded.East, "Pfeil") { view?.cycleArrowsSelection() }
                     if (sel.canAddPoint) BarAction(Icons.Rounded.AddCircleOutline, "Punkt +") { view?.addPointToSelection() }
-                    if (sel.hasInk) BarAction(Icons.Rounded.TextFields, "In Text", onClick = onToText)
+                    if (sel.hasInk) BarAction(Icons.Rounded.TextFields, "In Text umwandeln", onClick = onToText)
                     if (sel.hasInk) BarAction(Icons.Rounded.Straighten, "Begradigen", onClick = onStraighten)
                     BarAction(Icons.Rounded.FlipToFront, "Nach vorne") { view?.bringSelectionToFront() }
                     BarAction(Icons.Rounded.FlipToBack, "Nach hinten") { view?.sendSelectionToBack() }
@@ -963,4 +1100,11 @@ private fun HelpDialog(downloadsPath: String, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
     )
+}
+
+/** Versionsname der App (für die Einstellungen). */
+@Composable
+private fun appVersion(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
 }

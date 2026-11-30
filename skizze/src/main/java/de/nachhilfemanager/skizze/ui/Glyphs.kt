@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -290,6 +291,83 @@ fun PenIllustration(pen: PenType, ink: Color, body: Color, modifier: Modifier = 
             PenType.TEXTMARKER -> {
                 drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx + bw / 2, tipH * 0.35f, cx - bw / 2, tipH * 0.6f), ink)
             }
+            PenType.KALLIGRAFIE -> {
+                // Flache, schräg angeschnittene Spitze
+                drawPath(poly(cx - bw / 2, tipH, cx + bw / 2, tipH, cx + bw * 0.3f, tipH * 0.4f, cx - bw * 0.3f, tipH * 0.4f), body.copy(alpha = 0.75f))
+                drawPath(poly(cx - bw * 0.3f, tipH * 0.4f, cx + bw * 0.3f, tipH * 0.4f, cx + bw * 0.3f, tipH * 0.08f, cx - bw * 0.3f, tipH * 0.26f), ink)
+            }
         }
     }
+}
+
+/** Eigenes App-Logo „Skizzenblock“ (Blatt mit Handschrift und Stift auf Farbverlauf), wie das Startsymbol. */
+@Composable
+fun AppLogo(size: Dp = 26.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) {
+        val k = this.size.width / 72f
+        fun o(x: Float, y: Float) = Offset((x - 18f) * k, (y - 18f) * k)
+        drawRoundRect(
+            Brush.linearGradient(
+                0f to Color(0xFFFFA35C), 0.55f to Color(0xFFF2655E), 1f to Color(0xFFB74FD6),
+                start = Offset.Zero, end = Offset(this.size.width, this.size.height),
+            ),
+            cornerRadius = CornerRadius(this.size.width * 0.3f, this.size.width * 0.3f),
+        )
+        drawRoundRect(Color.White, o(32f, 30f), Size(38f * k, 48f * k), CornerRadius(4f * k, 4f * k))
+        drawPath(
+            Path().apply {
+                val a = o(39f, 50f); moveTo(a.x, a.y)
+                val p = listOf(42f to 44f, 45f to 44f, 45.5f to 49f, 46f to 55f, 49f to 55f, 51f to 49f, 53f to 43.5f, 56f to 44f, 56.5f to 49.5f, 57f to 54f, 60f to 54f, 62f to 50f)
+                for (i in p.indices step 3) {
+                    val c1 = o(p[i].first, p[i].second); val c2 = o(p[i + 1].first, p[i + 1].second); val e = o(p[i + 2].first, p[i + 2].second)
+                    cubicTo(c1.x, c1.y, c2.x, c2.y, e.x, e.y)
+                }
+            },
+            Color(0xFF2B2F3A), style = Stroke(2.6f * k, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawLine(Color(0xFFF2655E), o(39f, 62f), o(56f, 62f), strokeWidth = 2.4f * k, cap = StrokeCap.Round)
+        fun pts(vararg v: Float) = Path().apply {
+            val a = o(v[0], v[1]); moveTo(a.x, a.y)
+            var i = 2
+            while (i < v.size) { val b = o(v[i], v[i + 1]); lineTo(b.x, b.y); i += 2 }
+            close()
+        }
+        drawPath(pts(77.5f, 52.5f, 82f, 57f, 66f, 73f, 60f, 75f, 62f, 69f), Color(0xFF2B2F3A))
+        drawPath(pts(62f, 69f, 66f, 73f, 60f, 75f), Color(0xFFFFD9B8))
+    }
+}
+
+/** Stern (Favoriten). */
+fun DrawScope.starGlyph(c: Color, filled: Boolean = false) {
+    val p = Path()
+    for (i in 0 until 10) {
+        val r = if (i % 2 == 0) 9f else 4f
+        val a = -Math.PI / 2 + i * Math.PI / 5
+        val x = 12f + (r * kotlin.math.cos(a)).toFloat(); val y = 12.6f + (r * kotlin.math.sin(a)).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+    if (filled) drawPath(p, c) else drawPath(p, c, style = Stroke(SW, join = StrokeJoin.Round))
+}
+
+/** Pipette. */
+fun DrawScope.eyedropperGlyph(c: Color) {
+    val st = Stroke(SW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawPath(Path().apply { moveTo(13.5f, 6.5f); lineTo(17.5f, 10.5f); lineTo(8.5f, 19.5f); lineTo(5f, 20f); lineTo(4.5f, 16.5f); close() }, c, style = st)
+    drawPath(Path().apply { moveTo(15f, 5f); quadraticTo(17.5f, 2.5f, 20f, 5f); quadraticTo(22.5f, 7.5f, 20f, 10f); lineTo(18.5f, 11.5f); lineTo(12.5f, 5.5f); close() }, c)
+}
+
+/** Zahnrad (Einstellungen). */
+fun DrawScope.gearGlyph(c: Color) {
+    val st = Stroke(SW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val p = Path()
+    for (i in 0 until 16) {
+        val r = if ((i / 2) % 2 == 0) 9f else 7f
+        val a = i * Math.PI / 8 - Math.PI / 16
+        val x = 12f + (r * kotlin.math.cos(a)).toFloat(); val y = 12f + (r * kotlin.math.sin(a)).toFloat()
+        if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    }
+    p.close()
+    drawPath(p, c, style = st)
+    drawCircle(c, 3f, Offset(12f, 12f), style = st)
 }

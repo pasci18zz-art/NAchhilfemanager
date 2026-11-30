@@ -289,4 +289,44 @@ class ModelTest {
         val back = SketchDocument.readFrom(ByteArrayInputStream(out.toByteArray())).items.single() as TextItem
         assertEquals("ÄÖÜ ß", back.text); assertEquals(4f, back.m.f, 0f); assertEquals(1.3f, back.weight, 0f)
     }
+
+    @Test
+    fun pagesRoundTripStyleChangeAndExportSplit() {
+        val doc = SketchDocument(pageCount = 3)
+        val h = doc.pageHeight.toFloat()
+        doc.items += InkItem(doc.newId(), PenType.STIFT, 0xFF000000.toInt(), 2f, pts(100f to 100f, 300f to 120f))
+        doc.items += InkItem(doc.newId(), PenType.STIFT, 0xFF000000.toInt(), 2f, pts(100f to doc.pageTop(2) + 50f, 300f to doc.pageTop(2) + 70f))
+        assertEquals(3 * h + 2 * SketchDocument.PAGE_GAP, doc.sheetHeight, 0.01f)
+        assertEquals(2, doc.pageOf(doc.items[1]))
+
+        val out = ByteArrayOutputStream()
+        doc.writeTo(out)
+        val back = SketchDocument.readFrom(ByteArrayInputStream(out.toByteArray()))
+        assertEquals(3, back.pageCount)
+        assertEquals(de.nachhilfemanager.skizze.model.PageStyle.PAGES, back.pageStyle)
+
+        // Export: drei Seiten, die mittlere leer, Striche relativ zur Seite
+        val pages = de.nachhilfemanager.skizze.export.NotesExport.toSdocxPages(doc)
+        assertEquals(3, pages.size)
+        assertTrue(pages[1].isEmpty())
+        assertTrue(pages[2].all { s -> (0 until s.pointCount).all { s.y(it) in 40.0..80.0 } })
+
+        // Endlos: Lücken fallen weg, das Element bleibt auf seiner Seite
+        doc.changeStyle(de.nachhilfemanager.skizze.model.PageStyle.ENDLESS)
+        assertEquals(0f, doc.gap)
+        assertEquals(2 * h + 50f, doc.items[1].let { (it as InkItem).points[1] }, 0.01f)
+        assertEquals(2, doc.pageOf(doc.items[1]))
+    }
+
+    @Test
+    fun calligraphyWidthFollowsDirection() {
+        // Entlang der 45°-Spitze schmal, quer dazu breit
+        val along = ItemRender.calligraphyWidth(4f, 1f, -1f)
+        val across = ItemRender.calligraphyWidth(4f, 1f, 1f)
+        assertTrue("$along < $across", along < across * 0.4f)
+        val wave = FloatArray(120) { i -> if (i % 2 == 0) 50f + i * 3f else 100f + 30f * sin(i * 0.1f) }
+        val strokes = ItemRender.strokes(InkItem(1, PenType.KALLIGRAFIE, 0xFF000000.toInt(), 4f, wave))
+        assertTrue(strokes.size > 1)
+        assertTrue(strokes.all { it.kind == RKind.PEN })
+    }
 }

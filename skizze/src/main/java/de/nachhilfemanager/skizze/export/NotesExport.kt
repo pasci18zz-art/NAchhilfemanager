@@ -49,10 +49,23 @@ object NotesExport {
     fun renderStrokes(doc: SketchDocument): List<RStroke> = doc.items.flatMap { ItemRender.strokes(it) }
 
     /** Wandelt die Skizze in Samsung-Notes-Striche um (Punktabstand ≤ 2 Einheiten, lange Striche geteilt). */
-    fun toSdocxStrokes(doc: SketchDocument): List<SdocxStroke> {
+    fun toSdocxStrokes(doc: SketchDocument): List<SdocxStroke> = convert(renderStrokes(doc), 0f)
+
+    /**
+     * Striche je Seite: Jedes Element gehört zu der Seite, auf der seine Mitte liegt, und wird relativ zu
+     * deren Oberkante übertragen. Leere Seiten am Ende fallen weg.
+     */
+    fun toSdocxPages(doc: SketchDocument): List<List<SdocxStroke>> {
+        val perPage = List(doc.pageCount) { ArrayList<RStroke>() }
+        for (item in doc.items) perPage[doc.pageOf(item)] += ItemRender.strokes(item)
+        val last = perPage.indexOfLast { it.isNotEmpty() }
+        return (0..max(0, last)).map { k -> convert(perPage[k], doc.pageTop(k)) }
+    }
+
+    private fun convert(strokes: List<RStroke>, top: Float): List<SdocxStroke> {
         val out = ArrayList<SdocxStroke>()
-        for (s in renderStrokes(doc)) {
-            val xy = DoubleArray(s.pts.size) { s.pts[it].toDouble() }
+        for (s in strokes) {
+            val xy = DoubleArray(s.pts.size) { (if (it % 2 == 1) s.pts[it] - top else s.pts[it]).toDouble() }
             val dense = SdocxWriter.densify(if (xy.size == 2) xy + doubleArrayOf(xy[0] + 0.0625, xy[1]) else xy)
             val n = dense.size / 2
             val pen = when (s.kind) {
@@ -70,25 +83,27 @@ object NotesExport {
         return out
     }
 
-    fun buildSdocx(doc: SketchDocument, title: String, markShapes: Boolean = false): ByteArray =
-        SdocxWriter.build(
+    fun buildSdocx(doc: SketchDocument, title: String, markShapes: Boolean = false, pageColor: Int = WHITE): ByteArray =
+        SdocxWriter.buildPages(
             title = title,
             pageWidth = doc.format.width,
             pageHeight = doc.format.height,
-            background = 0xFFFFFFFF.toInt(),
-            strokes = toSdocxStrokes(doc),
+            background = pageColor,
+            pages = toSdocxPages(doc),
             markShapes = markShapes,
         ).deflatedBytes()
+
+    const val WHITE = 0xFFFFFFFF.toInt()
 
     /**
      * Schreibt die Notiz in den App-Cache (für Samsung Notes/Teilen) und zusätzlich nach
      * „Download/Skizzenblock“, damit sie auch über „Eigene Dateien“ geöffnet werden kann.
      */
-    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false): Exported {
+    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE): Exported {
         val now = Date()
         val title = title(now)
         val name = fileStem(now) + ".sdocx"
-        val bytes = buildSdocx(doc, title, markShapes)
+        val bytes = buildSdocx(doc, title, markShapes, pageColor)
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
         dir.listFiles()?.forEach { if (it.name.endsWith(".sdocx")) it.delete() }
         val file = File(dir, name)
