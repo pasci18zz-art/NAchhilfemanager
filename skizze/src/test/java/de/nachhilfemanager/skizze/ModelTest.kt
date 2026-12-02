@@ -149,8 +149,13 @@ class ModelTest {
         val arrow = ShapeItem(1, ShapeKind.LINE, pts(0f to 0f, 100f to 0f), -16777216, 2f, arrowEnd = true, arrowStart = true)
         val o = ItemRender.outline(arrow)
         assertEquals(1, o.size) // Linie und beide Spitzen in EINEM Strich (ein Objekt in Samsung Notes)
-        val tipEnd = o[0]
-        assertEquals(100f, tipEnd[tipEnd.size - 4], 0.01f); assertEquals(0f, tipEnd[tipEnd.size - 3], 0.01f)
+        val xs = (0 until o[0].size / 2).map { o[0][2 * it] }
+        // Ausgefüllte Spitzen: der Strich reicht (mit halber Strichbreite) bis an beide Spitzen heran
+        assertTrue("Spitze rechts: ${xs.max()}", xs.max() > 100f - 4f && xs.max() <= 100f)
+        assertTrue("Spitze links: ${xs.min()}", xs.min() < 4f && xs.min() >= 0f)
+        // Spitze proportional zur Strichstärke
+        assertTrue(ItemRender.arrowLength(1f) < ItemRender.arrowLength(3f))
+        assertEquals(3f, ItemRender.arrowLength(3f) / ItemRender.arrowLength(1.0f).coerceAtLeast(4.8f), 0.6f)
         val axes = ShapeItem(2, ShapeKind.AXES, pts(0f to 100f, 200f to 100f, 100f to 200f, 100f to 0f), -16777216, 1.5f)
         val a = ItemRender.outline(axes)
         assertEquals(2, a.size) // zwei Achsen, jeweils mit Teilstrichen und Pfeilspitze

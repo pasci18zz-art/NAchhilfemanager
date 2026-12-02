@@ -19,15 +19,15 @@ Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben u
 | ![Stift-Pop-up](../docs/screenshots/skizze_stift_popup.png) | ![Lineal](../docs/screenshots/skizze_lineal.png) |
 | **Geodreieck** | **Objekte-Bibliothek** |
 | ![Geodreieck](../docs/screenshots/skizze_geodreieck.png) | ![Objekte](../docs/screenshots/skizze_objekte.png) |
-| **Notizzettel mit Text und Handschrift** | |
-| ![Notizzettel](../docs/screenshots/skizze_notizzettel.png) | |
+| **Notizzettel mit Text und Handschrift** | **Seitenleiste: Vorlage je Seite** |
+| ![Notizzettel](../docs/screenshots/skizze_notizzettel.png) | ![Seitenleiste](../docs/screenshots/skizze_seitenleiste.png) |
 
 Skizzenblock ist eine **eigene App** mit eigenem Namen, Logo und eigenen Symbolen. Bedienung, Aufbau, Einstellungen
 und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzeichen werden nicht verwendet.
 
 ## Installation
 
-`apk/Skizzenblock-1.9.1.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.10.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -75,6 +75,7 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
   einzeln. Die Aktionsleiste über der Auswahl bietet Kopieren, Ausschneiden, Duplizieren, Löschen,
   **Stil ändern** (Farbe und Strichstärke), Füllung, Pfeilspitzen, Punkt +, **Begradigen**, Nach vorne und
   Nach hinten. Ein **Fingertipp** neben die Auswahl beendet sie.
+- **Pfeile** haben eine **ausgefüllte Spitze**, deren Größe immer proportional zur Strichstärke ist.
 - **Formen:** Linie, Pfeil, Doppelpfeil, Kurve, Kurvenpfeil, Rechteck, Ellipse, Dreieck, Raute,
   Koordinatensystem. Dazu Linienfarbe und -breite und eine **Füllung mit Deckkraft**. Füllungen sind
   standardmäßig durchsichtig, Linien und Text darunter bleiben sichtbar.
@@ -97,6 +98,7 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
   versehentlicher Doppeltipp mit dem Handballen ließ die Seite sonst nach oben springen).
 - Ändert sich die Größe der Zeichenfläche (Tastatur, Systemleisten im Vollbild, Drehen), bleiben Ausschnitt und
   Zoom stehen.
+- **Zoom von 50 % bis 600 %** wie in Samsung Notes, beim Zoomen zeigt eine Anzeige oben den Prozentwert.
 - Der Strich läuft schon beim Schreiben als glatte Kurve (wie der fertige Strich), ohne Ecken.
 - **Füller, Pinsel, Kalligrafie:** Der Strich ist eine Fläche mit fließender Breite statt vieler Stücke – keine
   Stufen mehr. Der Stiftdruck wird geglättet, damit die Breite nicht zittert. Für Samsung Notes werden die
@@ -160,6 +162,10 @@ Seite (Lineal 30 cm mit mm-Skala, Geodreieck 16 cm mit cm-Skala und Winkelskala)
 
 ## Seiten
 
+- **Seitenleiste** (Seiten-Symbol oben rechts): alle Seiten als Vorschau in einer Spalte links. Antippen springt
+  zur Seite und wählt sie aus, lange drücken wählt mehrere. Unten: Seite dahinter einfügen, nach oben/unten
+  schieben, löschen und **„Vorlage & Papier“** – die Vorlage gilt dann **nur für die gewählten Seiten**
+  (ohne Auswahl für alle). So hat jede Seite ihre eigene Vorlage, auch eigene Bild-Vorlagen.
 - **Mehrere Seiten** untereinander. „+ Seite hinzufügen“ steht unter der letzten Seite, im Seiten-Menü
   und im Menü ⋮. „Entfernen“ löscht die letzte Seite (mit Rückfrage, wenn etwas darauf steht).
 - **Seitenstil** wie in Samsung Notes: **Einzelne Seiten** (mit Abstand) oder **Endlos scrollen** (eine

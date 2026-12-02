@@ -16,6 +16,7 @@ import de.nachhilfemanager.skizze.model.ItemRender
 import de.nachhilfemanager.skizze.model.PageBackground
 import de.nachhilfemanager.skizze.model.PageFormat
 import de.nachhilfemanager.skizze.model.PageStyle
+import de.nachhilfemanager.skizze.model.PageTemplate
 import de.nachhilfemanager.skizze.model.PenType
 import de.nachhilfemanager.skizze.model.SketchDocument
 import de.nachhilfemanager.skizze.ui.EraserMode
@@ -122,7 +123,9 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     val format: PageFormat get() = document.format
 
-    private data class Snapshot(val format: PageFormat, val items: List<Item>, val pages: Int, val style: PageStyle)
+    private data class Snapshot(
+        val format: PageFormat, val items: List<Item>, val pages: Int, val style: PageStyle, val templates: List<PageTemplate>,
+    )
 
     private val undoStack = ArrayDeque<Snapshot>()
     private val redoStack = ArrayDeque<Snapshot>()
@@ -134,7 +137,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     private var saveJob: Job? = null
 
-    private fun snapshot() = Snapshot(document.format, document.items.toList(), document.pageCount, document.pageStyle)
+    private fun snapshot() = Snapshot(document.format, document.items.toList(), document.pageCount, document.pageStyle, document.templates.toList())
 
     private fun load(): SketchDocument =
         runCatching { file.openRead().use { SketchDocument.readFrom(it) } }.getOrElse {
@@ -186,21 +189,98 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     // Seiten
     // -----------------------------------------------------------------------------------------
 
-    fun addPage() {
+    /** In der Seitenleiste ausgewählte Seiten (leer = Vorlagen gelten für alle Seiten). */
+    var selectedPages by mutableStateOf<Set<Int>>(emptySet())
+        private set
+
+    /** Seitenleiste links sichtbar. */
+    var showPageBar by mutableStateOf(prefs.getBoolean("seitenleiste", false))
+        private set
+
+    fun togglePageBar() { showPageBar = !showPageBar; prefs.edit().putBoolean("seitenleiste", showPageBar).apply(); if (showPageBar) refreshPageThumbs() }
+
+    fun selectPage(k: Int, add: Boolean = false) {
+        selectedPages = if (add) { if (k in selectedPages) selectedPages - k else selectedPages + k } else setOf(k)
+    }
+
+    fun clearPageSelection() { selectedPages = emptySet() }
+
+    /** Seiten, für die eine Vorlagenwahl gilt. */
+    private fun targetPages(): List<Int> =
+        selectedPages.filter { it in 0 until document.pageCount }.ifEmpty { (0 until document.pageCount).toList() }
+
+    /** Vorlage, die das Seiten-Menü als gewählt zeigt (erste Zielseite). */
+    val shownTemplate: PageTemplate get() { @Suppress("UNUSED_EXPRESSION") version; return document.templateOf(targetPages().first()) }
+
+    /** Beschriftung, wofür die Vorlagenwahl gilt. */
+    fun templateTargetLabel(): String {
+        val t = selectedPages.filter { it in 0 until document.pageCount }.sorted()
+        return when {
+            t.isEmpty() -> if (document.pageCount == 1) "für die Seite" else "für alle ${document.pageCount} Seiten"
+            t.size == 1 -> "für Seite ${t[0] + 1}"
+            else -> "für ${t.size} Seiten"
+        }
+    }
+
+    private fun defaultTemplate() = PageTemplate(background, customTemplate)
+
+    fun addPage() = addPageAfter(document.pageCount - 1)
+
+    fun addPageAfter(k: Int) {
         if (document.pageCount >= SketchDocument.MAX_PAGES) return
-        document.pageCount++
+        document.normalizeTemplates(defaultTemplate())
+        document.insertPage(k)
+        selectedPages = setOf(k + 1)
         commit()
     }
 
-    /** Elemente auf der letzten Seite (für die Rückfrage beim Entfernen). */
-    fun itemsOnLastPage(): Int = document.items.count { document.pageOf(it) == document.pageCount - 1 }
+    fun itemsOnPage(k: Int): Int = document.itemsOnPage(k).size
 
-    fun removeLastPage() {
+    /** Elemente auf der letzten Seite (für die Rückfrage beim Entfernen). */
+    fun itemsOnLastPage(): Int = itemsOnPage(document.pageCount - 1)
+
+    fun removeLastPage() = deletePage(document.pageCount - 1)
+
+    fun deletePage(k: Int) {
         if (document.pageCount <= 1) return
-        val last = document.pageCount - 1
-        document.items.removeAll { document.pageOf(it) == last }
-        document.pageCount--
+        document.normalizeTemplates(defaultTemplate())
+        document.deletePage(k)
+        selectedPages = setOf(k.coerceAtMost(document.pageCount - 1))
         commit()
+    }
+
+    /** Seite [k] eine Stelle nach oben (−1) oder unten (+1) verschieben. */
+    fun movePage(k: Int, dir: Int) {
+        val to = k + dir
+        if (to !in 0 until document.pageCount) return
+        document.normalizeTemplates(defaultTemplate())
+        document.swapPages(k, to)
+        selectedPages = setOf(to)
+        commit()
+    }
+
+    // --- Vorschaubilder der Seiten (Seitenleiste) ---
+
+    var pageThumbs by mutableStateOf<Map<Int, Bitmap>>(emptyMap())
+        private set
+    private var thumbJob: Job? = null
+
+    fun refreshPageThumbs() {
+        if (!showPageBar) return
+        thumbJob?.cancel()
+        val copy = exportCopy()
+        thumbJob = viewModelScope.launch {
+            delay(250)
+            val w = copy.format.width.toFloat(); val h = copy.format.height.toFloat()
+            val map = withContext(Dispatchers.Default) {
+                (0 until copy.pageCount).associateWith { k ->
+                    val top = copy.pageTop(k)
+                    val items = copy.itemsOnPage(k)
+                    runCatching { NotesExport.renderItems(items, floatArrayOf(0f, top, w, top + h), maxSide = 260, transparent = true) }.getOrNull()
+                }
+            }
+            pageThumbs = map.filterValues { it != null }.mapValues { it.value!! }
+        }
     }
 
     fun changePageStyle(style: PageStyle) {
@@ -241,6 +321,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         document.format = s.format
         document.pageCount = s.pages
         document.pageStyle = s.style
+        document.templates.clear(); document.templates.addAll(s.templates)
         document.items.clear()
         document.items.addAll(s.items)
         document.ensureIdsAbove(s.items.maxOfOrNull { it.id } ?: 0L)
@@ -250,6 +331,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun commit() {
         extendEndless()
+        document.normalizeTemplates(defaultTemplate())
         undoStack.addLast(committed)
         while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
         redoStack.clear()
@@ -261,6 +343,9 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         canUndo = undoStack.isNotEmpty()
         canRedo = redoStack.isNotEmpty()
         empty = document.isEmpty
+        if (selectedPages.any { it >= document.pageCount }) selectedPages = selectedPages.filter { it < document.pageCount }.toSet()
+        refreshTemplateBitmaps()
+        refreshPageThumbs()
         pageCount = document.pageCount
         pageStyle = document.pageStyle
         version++
@@ -499,10 +584,14 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         update(config.copy(tool = Tool.PEN, penType = f.pen, penColor = f.color, penSize = f.size))
     }
 
+    /** Eingebaute Vorlage für die gewählten Seiten (oder alle) – merkt sie auch als Vorgabe für neue Seiten. */
     fun selectBackground(b: PageBackground) {
         background = b
-        prefs.edit().putInt("hintergrund", b.ordinal).apply()
-        selectCustomTemplate(null)
+        customTemplate = null
+        prefs.edit().putInt("hintergrund", b.ordinal).putString("eigeneVorlage", null).apply()
+        document.normalizeTemplates(defaultTemplate())
+        for (k in targetPages()) document.templates[k] = PageTemplate(b, null)
+        commit()
     }
 
     // --- Objekte-Bibliothek (wie die Elemente in GoodNotes) ---------------------------------
@@ -571,9 +660,19 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     var customTemplate by mutableStateOf(prefs.getString("eigeneVorlage", null)?.takeIf { File(templateDir, it).exists() })
         private set
 
-    /** Bild der gewählten eigenen Vorlage für die Zeichenfläche. */
-    var templateBitmap by mutableStateOf<Bitmap?>(null)
+    /** Bilder der eigenen Vorlagen, die auf Seiten benutzt werden (Name → Bild). */
+    var templateBitmaps by mutableStateOf<Map<String, Bitmap>>(emptyMap())
         private set
+
+    private fun refreshTemplateBitmaps() {
+        val used = document.templates.mapNotNull { it.custom }.toSet()
+        val missing = used - templateBitmaps.keys
+        if (missing.isEmpty() && templateBitmaps.keys.all { it in used }) return
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { missing.associateWith { TemplateImport.load(File(templateDir, it)) } }
+            templateBitmaps = (templateBitmaps.filterKeys { it in used } + loaded.filterValues { it != null }.mapValues { it.value!! })
+        }
+    }
 
     /** Kleine Vorschaubilder der eigenen Vorlagen. */
     var templateThumbs by mutableStateOf<Map<String, Bitmap>>(emptyMap())
@@ -584,20 +683,24 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val thumbs = withContext(Dispatchers.IO) { customTemplates.associateWith { TemplateImport.thumbnail(File(templateDir, it)) } }
             templateThumbs = thumbs.filterValues { it != null }.mapValues { it.value!! }
-            customTemplate?.let { name -> templateBitmap = withContext(Dispatchers.IO) { TemplateImport.load(File(templateDir, name)) } }
         }
+        // Ältere Skizzen ohne Vorlage je Seite: die bisher gewählte Vorlage für alle Seiten übernehmen
+        document.normalizeTemplates(PageTemplate(background, customTemplate))
+        committed = snapshot()
+        refreshTemplateBitmaps()
     }
 
     private fun listTemplates(): List<String> =
         templateDir.listFiles()?.filter { it.name.endsWith(".png") }?.sortedBy { it.lastModified() }?.map { it.name }.orEmpty()
 
+    /** Eigene Vorlage für die gewählten Seiten (oder alle); null = zurück zur eingebauten Vorlage. */
     fun selectCustomTemplate(name: String?) {
+        if (name == null) { selectBackground(background); return }
         customTemplate = name
         prefs.edit().putString("eigeneVorlage", name).apply()
-        templateBitmap = null
-        if (name != null) viewModelScope.launch {
-            templateBitmap = withContext(Dispatchers.IO) { TemplateImport.load(File(templateDir, name)) }
-        }
+        document.normalizeTemplates(defaultTemplate())
+        for (k in targetPages()) document.templates[k] = PageTemplate(document.templateOf(k).background, name)
+        commit()
     }
 
     /** Bild oder PDF (erste Seite) als eigene Vorlage übernehmen und gleich benutzen. */
@@ -616,7 +719,12 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteCustomTemplate(name: String) {
         File(templateDir, name).delete()
-        if (customTemplate == name) selectCustomTemplate(null)
+        if (customTemplate == name) customTemplate = null
+        // Seiten mit dieser Vorlage bekommen wieder ihre eingebaute Vorlage
+        if (document.templates.any { it.custom == name }) {
+            for (k in document.templates.indices) if (document.templates[k].custom == name) document.templates[k] = document.templates[k].copy(custom = null)
+            commit()
+        }
         customTemplates = listTemplates()
         templateThumbs = templateThumbs - name
     }
@@ -708,14 +816,14 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Kopie des aktuellen Stands (Export/Speichern laufen im Hintergrund). */
     fun exportCopy(): SketchDocument =
-        SketchDocument(document.format, document.items.toMutableList(), document.pageCount, document.pageStyle)
+        SketchDocument(document.format, document.items.toMutableList(), document.pageCount, document.pageStyle, document.templates.toMutableList())
 
     suspend fun export(): NotesExport.Exported {
         val copy = exportCopy()
         val mark = markShapes
         val paper = pageColor
-        val template = if (exportTemplate && customTemplate == null) background else null
-        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, template) }
+        val templates = exportTemplate
+        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, templates) }
     }
 
     companion object {

@@ -681,11 +681,11 @@ fun LaserPanel(vm: SketchViewModel) {
 @Composable
 fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastPage: () -> Unit, onAddTemplate: () -> Unit) {
     PanelCard(392.dp, Modifier.testTag("menue_seite")) {
-        SectionLabel("Seitenvorlage")
+        SectionLabel("Seitenvorlage ${vm.templateTargetLabel()}")
         PageBackground.entries.chunked(6).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 row.forEach { bg ->
-                    val sel = vm.background == bg && vm.customTemplate == null
+                    val sel = vm.shownTemplate.background == bg && vm.shownTemplate.custom == null
                     val ring by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, tween(200), label = "vorlage")
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -751,7 +751,7 @@ fun PagePanel(vm: SketchViewModel, onFormat: (PageFormat) -> Unit, onRemoveLastP
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CustomTemplateTile(vm: SketchViewModel, name: String) {
-    val sel = vm.customTemplate == name
+    val sel = vm.shownTemplate.custom == name
     val ring by animateColorAsState(if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, tween(200), label = "eigeneVorlage")
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,

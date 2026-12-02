@@ -118,6 +118,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.graphics.TransformOrigin
 import android.view.SurfaceView
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
@@ -186,6 +187,8 @@ fun SketchScreen(
     var canvasOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var slotIndex by remember { mutableStateOf<Int?>(null) }
     var confirmRemovePage by remember { mutableStateOf(false) }
+    // Seite, deren Löschen bestätigt werden muss (Seitenleiste)
+    var confirmDeletePage by remember { mutableStateOf<Int?>(null) }
     var lastPanel by remember { mutableStateOf<Panel?>(null) }
     if (openPanel != null) lastPanel = openPanel
     // Ränder der Leisten (px im Wurzel-Layout): Pop-ups öffnen darunter bzw. darüber
@@ -270,8 +273,9 @@ fun SketchScreen(
                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                     if (!fullscreen) TopBar(
                         vm = vm, busy = busy, actions = actions,
-                        onPage = { openPanel = if (openPanel == Panel.PAGE) null else Panel.PAGE },
+                        onPage = { openPanel = null; vm.togglePageBar() },
                         onPageAnchor = { anchors[Panel.PAGE] = it },
+                        onTemplates = { openPanel = Panel.PAGE },
                         onPaste = {
                             view?.let { v ->
                                 if (vm.config.tool != Tool.SELECT) vm.selectTool(Tool.SELECT)
@@ -288,11 +292,29 @@ fun SketchScreen(
                 }
             }
 
-            // --- Zeichenfläche ---
+            // --- Seitenleiste links + Zeichenfläche ---
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = vm.showPageBar && !fullscreen,
+                enter = slideInHorizontally(tween(ONE_UI_MEDIUM, easing = OneUiEasing)) { -it } + fadeIn(tween(ONE_UI_SHORT)),
+                exit = slideOutHorizontally(tween(ONE_UI_SHORT, easing = OneUiEasing)) { -it } + fadeOut(tween(150)),
+            ) {
+                Row {
+                    PageSidebar(
+                        vm,
+                        onGoTo = { k -> view?.let { v -> v.post { v.scrollToPage(k) } } },
+                        onTemplate = { x -> anchors[Panel.PAGE] = x; openPanel = if (openPanel == Panel.PAGE) null else Panel.PAGE },
+                        onDelete = { k -> openPanel = null; if (vm.itemsOnPage(k) > 0) confirmDeletePage = k else vm.deletePage(k) },
+                        onClose = vm::togglePageBar,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Start)),
+                    )
+                    Box(Modifier.width(0.5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+                }
+            }
             Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxHeight()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(if (barsAtBottom) WindowInsetsSides.Horizontal else WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
             ) {
                 AndroidView(
@@ -330,8 +352,7 @@ fun SketchScreen(
                         val v = view ?: return@AndroidView
                         v.config = vm.config
                         v.pageColor = vm.pageColor
-                        v.background = vm.background
-                        v.templateBitmap = vm.templateBitmap
+                        v.templateBitmaps = vm.templateBitmaps
                         v.darkSurroundings = dark
                         val version = vm.version
                         if (version != seenVersion[0]) {
@@ -370,6 +391,7 @@ fun SketchScreen(
                 }
 
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+            }
             }
             if (barsAtBottom) Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -537,6 +559,17 @@ fun SketchScreen(
         )
     }
 
+    confirmDeletePage?.let { k ->
+        val n = vm.itemsOnPage(k)
+        AlertDialog(
+            onDismissRequest = { confirmDeletePage = null },
+            title = { Text("Seite ${k + 1} löschen?") },
+            text = { Text("Auf der Seite ${if (n == 1) "liegt 1 Element" else "liegen $n Elemente"}. Mit „Rückgängig“ holst du sie zurück.") },
+            confirmButton = { TextButton(onClick = { vm.deletePage(k); confirmDeletePage = null }) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDeletePage = null }) { Text("Abbrechen") } },
+        )
+    }
+
     if (confirmRemovePage) {
         val n = vm.itemsOnLastPage()
         AlertDialog(
@@ -612,6 +645,7 @@ private fun TopBar(
     actions: SketchActions,
     onPage: () -> Unit,
     onPageAnchor: (Float) -> Unit,
+    onTemplates: () -> Unit,
     onPaste: () -> Unit,
     onClear: () -> Unit,
     onFullscreen: () -> Unit,
@@ -633,7 +667,7 @@ private fun TopBar(
             modifier = Modifier.weight(1f), maxLines = 1,
         )
         BarIcon("Lesemodus", active = vm.config.readMode, onClick = vm::toggleReadMode) { bookGlyph(ic) }
-        BarIcon("Seite", modifier = Modifier.onGloballyPositioned { onPageAnchor(it.positionInRoot().x + it.size.width / 2f) }, onClick = onPage) { pageGlyph(ic) }
+        BarIcon("Seitenleiste", active = vm.showPageBar, modifier = Modifier.onGloballyPositioned { onPageAnchor(it.positionInRoot().x + it.size.width / 2f) }, onClick = onPage) { pageGlyph(ic) }
         Box(Modifier.testTag("inNotesOeffnen")) {
             if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -649,7 +683,7 @@ private fun TopBar(
                 MenuEntry("Einfügen", enabled = vm.clipboard.isNotEmpty()) { menu = false; onPaste() }
                 MenuDivider()
                 MenuEntry("Seite hinzufügen") { menu = false; vm.addPage() }
-                MenuEntry("Seitenvorlage") { menu = false; onPage() }
+                MenuEntry("Seitenvorlage") { menu = false; onTemplates() }
                 MenuSwitch("Mit Finger zeichnen", !vm.config.stylusOnly) { vm.changeStylusOnly(!vm.config.stylusOnly) }
                 MenuDivider()
                 MenuEntry("Alles löschen", enabled = !vm.empty, danger = true) { menu = false; onClear() }

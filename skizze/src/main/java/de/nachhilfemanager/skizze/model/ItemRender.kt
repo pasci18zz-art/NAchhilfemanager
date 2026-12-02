@@ -266,25 +266,91 @@ object ItemRender {
     private fun closed(p: FloatArray) = p + floatArrayOf(p[0], p[1])
 
     /**
-     * Linie mit Pfeilspitzen als EIN Strich (Flügel → Spitze → Flügel → Spitze → Linie …): in Samsung Notes ist ein
-     * Pfeil damit ein einziges Objekt.
+     * Linie mit **ausgefüllten** Pfeilspitzen als EIN Strich: Die Linie endet am Fuß der Spitze, die Spitze wird im
+     * selben Strich mit Bahnen ausgefüllt. In Samsung Notes bleibt ein Pfeil damit ein einziges Objekt.
      */
     private fun withArrows(s: ShapeItem, line: FloatArray): FloatArray {
-        val len = arrowLength(s.strokeWidth)
+        val w = s.strokeWidth
+        val len = arrowLength(w)
         var out = line
-        if (s.arrowStart) directionBack(line, fromEnd = false, len)?.let { (dx, dy) ->
-            val h = arrowHead(line[0], line[1], dx, dy, len)
-            out = h + floatArrayOf(h[2], h[3]) + out
+        if (s.arrowEnd) directionBack(out, fromEnd = true, len)?.let { (dx, dy) ->
+            val tx = out[out.size - 2]; val ty = out[out.size - 1]
+            out = trim(out, fromEnd = true, len * 0.85f) + filledHead(tx, ty, dx, dy, len, w)
         }
-        if (s.arrowEnd) directionBack(line, fromEnd = true, len)?.let { (dx, dy) ->
-            val tx = line[line.size - 2]; val ty = line[line.size - 1]
-            val h = arrowHead(tx, ty, dx, dy, len)
-            out = out + floatArrayOf(h[0], h[1], tx, ty, h[4], h[5])
+        if (s.arrowStart) directionBack(out, fromEnd = false, len)?.let { (dx, dy) ->
+            val tx = out[0]; val ty = out[1]
+            out = reversePairs(filledHead(tx, ty, dx, dy, len, w)) + trim(out, fromEnd = false, len * 0.85f)
         }
         return out
     }
 
-    fun arrowLength(width: Float) = max(10f, 3.4f * width)
+    /** Länge der Pfeilspitze – proportional zur Strichstärke (dünner Strich = kleine Spitze). */
+    fun arrowLength(width: Float) = max(5f, 4.8f * width)
+
+    /** Kürzt die Polylinie am Ende (bzw. Anfang) um [dist] (Strecke entlang der Linie). */
+    private fun trim(line: FloatArray, fromEnd: Boolean, dist: Float): FloatArray {
+        val n = line.size / 2
+        if (n < 2) return line
+        val pts = if (fromEnd) line else reversePairs(line)
+        var rest = dist
+        var k = n - 1
+        while (k > 0) {
+            val sx = pts[2 * k]; val sy = pts[2 * k + 1]
+            val px = pts[2 * k - 2]; val py = pts[2 * k - 1]
+            val seg = hypot(sx - px, sy - py)
+            if (seg >= rest) {
+                val t = (seg - rest) / seg
+                val cut = pts.copyOf(2 * k + 2)
+                cut[2 * k] = px + (sx - px) * t; cut[2 * k + 1] = py + (sy - py) * t
+                return if (fromEnd) cut else reversePairs(cut)
+            }
+            rest -= seg; k--
+        }
+        // Linie kürzer als die Spitze: nur den Anfangspunkt behalten
+        val one = floatArrayOf(pts[0], pts[1])
+        return if (fromEnd) one else one
+    }
+
+    private fun reversePairs(a: FloatArray): FloatArray {
+        val n = a.size / 2
+        return FloatArray(a.size) { i -> val k = n - 1 - i / 2; a[2 * k + i % 2] }
+    }
+
+    /**
+     * Ausgefüllte Dreiecksspitze als Strichfolge (beginnt am Fuß der Spitze): Mittellinie des Dreiecks um die halbe
+     * Strichbreite nach innen, dann immer kleinere Dreiecke bis zur Mitte – die runden Strichenden füllen die Fläche.
+     */
+    private fun filledHead(tx: Float, ty: Float, dx: Float, dy: Float, len: Float, w: Float): FloatArray {
+        val half = len * 0.42f
+        val nx = -dy; val ny = dx
+        val bx = tx - dx * len; val by = ty - dy * len
+        // Ecken: Spitze, linke und rechte Ecke am Fuß
+        val ax = tx; val ay = ty
+        val lx = bx + nx * half; val ly = by + ny * half
+        val rx = bx - nx * half; val ry = by - ny * half
+        // Inkreis
+        val la = hypot(lx - rx, ly - ry); val lb = hypot(ax - rx, ay - ry); val lc = hypot(ax - lx, ay - ly)
+        val per = la + lb + lc
+        val ix = (la * ax + lb * lx + lc * rx) / per; val iy = (la * ay + lb * ly + lc * ry) / per
+        val area = abs((lx - ax) * (ry - ay) - (rx - ax) * (ly - ay)) / 2f
+        val r = 2f * area / per
+        val out = FloatList(64)
+        out.add(tx - dx * len * 0.85f); out.add(ty - dy * len * 0.85f)
+        var d = w / 2f
+        if (d >= r) { out.add(ix); out.add(iy); return out.toArray() }
+        while (d < r) {
+            val f = (r - d) / r
+            fun px(x: Float) = ix + (x - ix) * f
+            fun py(y: Float) = iy + (y - iy) * f
+            out.add(px(lx)); out.add(py(ly))
+            out.add(px(ax)); out.add(py(ay))
+            out.add(px(rx)); out.add(py(ry))
+            out.add(px(lx)); out.add(py(ly))
+            d += w * 0.8f
+        }
+        out.add(ix); out.add(iy)
+        return out.toArray()
+    }
 
     /** Richtung zur Spitze, gemessen über ein Stück der Länge ~[len] vor dem Ende. */
     private fun directionBack(line: FloatArray, fromEnd: Boolean, len: Float): Pair<Float, Float>? {
@@ -302,15 +368,6 @@ object ItemRender {
         val d = hypot(dx, dy)
         if (d < 1e-3f) return null
         return (dx / d) to (dy / d)
-    }
-
-    /** Offene Pfeilspitze als ein Strich: Flügel → Spitze → Flügel. */
-    private fun arrowHead(tx: Float, ty: Float, dx: Float, dy: Float, len: Float): FloatArray {
-        val ang = (27.0 * PI / 180).toFloat()
-        val c = cos(ang); val s = sin(ang)
-        val l1x = dx * c - dy * s; val l1y = dx * s + dy * c
-        val l2x = dx * c + dy * s; val l2y = -dx * s + dy * c
-        return floatArrayOf(tx - len * l1x, ty - len * l1y, tx, ty, tx - len * l2x, ty - len * l2y)
     }
 
     /** Ellipse aus Mittelpunkt und zwei konjugierten Halbmessern: p(t) = c + a·cos t + b·sin t (geschlossen). */
@@ -375,8 +432,8 @@ object ItemRender {
             var axis = axisWithTicks(sx, sy, ex, ey, ox, oy, len)
             val d = hypot(ex - sx, ey - sy)
             if (d > 1e-3f) {
-                val h = arrowHead(ex, ey, (ex - sx) / d, (ey - sy) / d, len)
-                axis = axis + floatArrayOf(h[0], h[1], ex, ey, h[4], h[5]) // Achse + Pfeil = ein Strich
+                // Achse + ausgefüllte Spitze = ein Strich (die Achse endet am Fuß der Spitze)
+                axis = trim(axis, fromEnd = true, len * 0.85f) + filledHead(ex, ey, (ex - sx) / d, (ey - sy) / d, len, s.strokeWidth)
             }
             out += axis
         }

@@ -208,6 +208,9 @@ enum class PageBackground(val label: String) {
     TODO("Checkliste"),
 }
 
+/** Vorlage einer Seite: eingebaute Vorlage oder eigene (Bilddatei-Name), dann zählt die eigene. */
+data class PageTemplate(val background: PageBackground, val custom: String? = null)
+
 /** Seitenstil wie in Samsung Notes: einzelne Seiten mit Abstand oder eine durchgehende Endlosseite. */
 enum class PageStyle(val label: String) {
     PAGES("Einzelne Seiten"),
@@ -223,7 +226,63 @@ class SketchDocument(
     val items: MutableList<Item> = mutableListOf(),
     var pageCount: Int = 1,
     var pageStyle: PageStyle = PageStyle.PAGES,
+    /** Vorlage je Seite (Index = Seite). */
+    val templates: MutableList<PageTemplate> = mutableListOf(),
 ) {
+    fun templateOf(k: Int): PageTemplate = templates.getOrNull(k) ?: templates.lastOrNull() ?: PageTemplate(PageBackground.GRID)
+
+    /** Vorlagenliste an die Seitenzahl anpassen (neue Seiten übernehmen die Vorlage der letzten Seite). */
+    fun normalizeTemplates(default: PageTemplate) {
+        while (templates.size < pageCount) templates.add(templates.lastOrNull() ?: default)
+        while (templates.size > pageCount) templates.removeAt(templates.size - 1)
+    }
+
+    private val step get() = format.height + gap
+
+    /** Elemente auf Seite [k]. */
+    fun itemsOnPage(k: Int): List<Item> = items.filter { pageOf(it) == k }
+
+    /** Leere Seite hinter Seite [after] einfügen; was darunter liegt, rückt eine Seite nach unten. */
+    fun insertPage(after: Int) {
+        if (pageCount >= MAX_PAGES) return
+        val k = after.coerceIn(-1, pageCount - 1)
+        val shift = Affine.translate(0f, step)
+        for (i in items.indices) if (pageOf(items[i]) > k) items[i] = items[i].transformed(shift)
+        templates.add(k + 1, templateOf(k.coerceAtLeast(0)))
+        pageCount++
+    }
+
+    /** Seite [k] mit ihren Elementen löschen; was darunter liegt, rückt nach oben. */
+    fun deletePage(k: Int) {
+        if (pageCount <= 1 || k !in 0 until pageCount) return
+        val shift = Affine.translate(0f, -step)
+        val byPage = items.map { pageOf(it) }
+        val kept = ArrayList<Item>()
+        for (i in items.indices) when {
+            byPage[i] == k -> Unit
+            byPage[i] > k -> kept += items[i].transformed(shift)
+            else -> kept += items[i]
+        }
+        items.clear(); items.addAll(kept)
+        if (k < templates.size) templates.removeAt(k)
+        pageCount--
+    }
+
+    /** Seiten [a] und [b] tauschen (mit Elementen und Vorlage). */
+    fun swapPages(a: Int, b: Int) {
+        if (a !in 0 until pageCount || b !in 0 until pageCount || a == b) return
+        val byPage = items.map { pageOf(it) }
+        val toB = Affine.translate(0f, (b - a) * step)
+        val toA = Affine.translate(0f, (a - b) * step)
+        for (i in items.indices) when (byPage[i]) {
+            a -> items[i] = items[i].transformed(toB)
+            b -> items[i] = items[i].transformed(toA)
+        }
+        val ta = templateOf(a); val tb = templateOf(b)
+        while (templates.size < pageCount) templates.add(templates.lastOrNull() ?: ta)
+        templates[a] = tb; templates[b] = ta
+    }
+
     /** Abstand zwischen zwei Seiten (Endlosseite: keiner). */
     val gap: Float get() = gapFor(pageStyle)
 
@@ -273,6 +332,12 @@ class SketchDocument(
         d.writeByte(format.ordinal)
         d.writeInt(pageCount)
         d.writeByte(pageStyle.ordinal)
+        d.writeInt(templates.size)
+        for (t in templates) {
+            d.writeByte(t.background.ordinal)
+            d.writeBoolean(t.custom != null)
+            t.custom?.let { d.writeUTF(it) }
+        }
         d.writeInt(items.size)
         for (item in items) {
             d.writeLong(item.id)
@@ -321,7 +386,7 @@ class SketchDocument(
 
     companion object {
         private const val MAGIC = 0x534B5A31 // "SKZ1"
-        private const val VERSION = 5
+        private const val VERSION = 6
         const val PAGE_GAP = 28f
 
         const val MAX_PAGES = 200
@@ -339,6 +404,12 @@ class SketchDocument(
             if (version >= 4) {
                 pages = d.readInt().coerceIn(1, MAX_PAGES)
                 style = PageStyle.entries.getOrElse(d.readByte().toInt()) { PageStyle.PAGES }
+            }
+            val templates = ArrayList<PageTemplate>()
+            if (version >= 6) repeat(d.readInt()) {
+                val bg = PageBackground.entries.getOrElse(d.readByte().toInt()) { PageBackground.GRID }
+                val custom = if (d.readBoolean()) d.readUTF() else null
+                templates += PageTemplate(bg, custom)
             }
             val n = d.readInt()
             val list = ArrayList<Item>(n)
@@ -390,7 +461,7 @@ class SketchDocument(
                     }
                 }
             }
-            return SketchDocument(format, list, pages, style)
+            return SketchDocument(format, list, pages, style, templates)
         }
     }
 }

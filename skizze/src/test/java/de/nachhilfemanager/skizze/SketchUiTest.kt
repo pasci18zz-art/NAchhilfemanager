@@ -181,6 +181,8 @@ class SketchUiTest {
             vm.selectPageColor(SketchViewModel.PAPER_COLORS[0])
             vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.GRID)
             vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.NONE)
+            if (vm.showPageBar) vm.togglePageBar()
+            vm.clearPageSelection()
             vm.selectTool(Tool.PEN)
         }
         settle(1)
@@ -573,7 +575,9 @@ class SketchUiTest {
 
             // Seiten: Vorlage, Papierfarbe, Seite hinzufügen
             scenario.step { vm.selectTool(Tool.PEN); vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.CORNELL); vm.selectPageColor(SketchViewModel.PAPER_COLORS[1]) }
-            compose.onNodeWithContentDescription("Seite").performClick(); settle()
+            compose.onNodeWithContentDescription("Seitenleiste").performClick(); settle(6)
+            compose.onNodeWithTag("seitenleiste").assertExists()
+            compose.onNodeWithContentDescription("Seitenvorlage").performClick(); settle(6)
             compose.onNodeWithTag("menue_seite").assertExists()
             compose.onRoot().captureRoboImage("build/screens/19_menue_seite.png")
             compose.onNodeWithContentDescription("+ Seite").performScrollTo().performClick(); settle()
@@ -750,9 +754,11 @@ class SketchUiTest {
             assertNotNull(vm.customTemplate)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)); settle(4)
             compose.onRoot().captureRoboImage("build/screens/25_eigene_vorlage.png")
-            compose.onNodeWithContentDescription("Seite").performClick(); settle(6)
+            compose.onNodeWithContentDescription("Seitenleiste").performClick(); settle(6)
+            compose.onNodeWithContentDescription("Seitenvorlage").performClick(); settle(6)
             compose.onRoot().captureRoboImage("build/screens/26_menue_seite_eigene.png")
-            compose.onNodeWithContentDescription("Seite").performClick(); settle(6)
+            compose.onNodeWithContentDescription("Seitenvorlage").performClick(); settle(6)
+            scenario.step { vm.togglePageBar() }
             // Eingebaute Vorlage wählen hebt die eigene auf
             scenario.step { vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.LINES) }
             assertEquals(null, vm.customTemplate)
@@ -936,6 +942,49 @@ class SketchUiTest {
             val maxStep = (1 until w.size).maxOf { kotlin.math.abs(w[it] - w[it - 1]) }
             assertTrue("Breite ändert sich fließend: $maxStep", maxStep < 0.05f * ink.size)
             compose.onRoot().captureRoboImage("build/screens/35_fueller_glatt.png")
+        }
+    }
+
+    @Test
+    fun pageSidebarTemplatePerPageMoveAndDelete() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { vm.clearPageSelection(); vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.GRID) }
+            scenario.step { vm.addPage(); vm.addPage() }
+            assertEquals(3, vm.pageCount)
+            // Etwas auf Seite 1 schreiben
+            scenario.step { pen(view, wobblyLine(100f, 200f, 400f, 210f)) }
+            compose.onNodeWithContentDescription("Seitenleiste").performClick(); settle(6)
+            compose.onNodeWithTag("seitenleiste").assertExists()
+            // Seite 2 wählen und nur ihr „Liniert“ geben
+            compose.onNodeWithContentDescription("Seite 2").performClick(); settle(6)
+            assertEquals(setOf(1), vm.selectedPages)
+            scenario.step { vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.LINES) }
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.GRID, vm.document.templateOf(0).background)
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.LINES, vm.document.templateOf(1).background)
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.GRID, vm.document.templateOf(2).background)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600)); settle(6)
+            compose.onRoot().captureRoboImage("build/screens/36_seitenleiste.png")
+            // Seite 1 (mit der Linie) nach unten schieben → Linie liegt jetzt auf Seite 2, Vorlagen wandern mit
+            compose.onNodeWithContentDescription("Seite 1").performClick(); settle(4)
+            compose.onNodeWithContentDescription("Seite nach unten").performClick(); settle(4)
+            assertEquals(1, vm.document.pageOf(vm.document.items.single()))
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.LINES, vm.document.templateOf(0).background)
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.GRID, vm.document.templateOf(1).background)
+            // Seite 2 (mit der Linie) löschen → Rückfrage
+            compose.onNodeWithContentDescription("Seite löschen").performClick(); settle(4)
+            compose.onNodeWithText("Löschen").performClick(); settle(4)
+            assertEquals(2, vm.pageCount)
+            assertEquals(0, vm.document.items.size)
+            scenario.step { vm.undo() }
+            assertEquals(3, vm.pageCount)
+            assertEquals(1, vm.document.items.size)
+            // Speichern/Laden behält die Vorlage je Seite
+            val out = java.io.ByteArrayOutputStream(); vm.exportCopy().writeTo(out)
+            val back = de.nachhilfemanager.skizze.model.SketchDocument.readFrom(ByteArrayInputStream(out.toByteArray()))
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.LINES, back.templateOf(0).background)
+            assertEquals(de.nachhilfemanager.skizze.model.PageBackground.GRID, back.templateOf(1).background)
+            scenario.step { vm.togglePageBar() }
         }
     }
 

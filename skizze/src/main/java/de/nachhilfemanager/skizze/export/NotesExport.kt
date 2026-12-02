@@ -56,14 +56,18 @@ object NotesExport {
      * Striche je Seite: Jedes Element gehört zu der Seite, auf der seine Mitte liegt, und wird relativ zu
      * deren Oberkante übertragen. Leere Seiten am Ende fallen weg.
      */
-    fun toSdocxPages(doc: SketchDocument, template: PageBackground? = null): List<List<SdocxStroke>> {
+    fun toSdocxPages(doc: SketchDocument, withTemplates: Boolean = false): List<List<SdocxStroke>> {
         val perPage = List(doc.pageCount) { ArrayList<RStroke>() }
         for (item in doc.items) perPage[doc.pageOf(item)] += ItemRender.strokes(item)
         val last = perPage.indexOfLast { it.isNotEmpty() }
-        val lines = if (template != null && TemplateStrokes.supported(template))
-            TemplateStrokes.strokes(template, doc.format.width.toFloat(), doc.format.height.toFloat()) else emptyList()
-        val templated = if (lines.isEmpty()) emptyList() else convert(lines, 0f)
-        return (0..max(0, last)).map { k -> templated + convert(perPage[k], doc.pageTop(k)) }
+        // Vorlage je Seite als Hilfslinien (eigene Bild-Vorlagen lassen sich so nicht übertragen)
+        fun templateLines(k: Int): List<SdocxStroke> {
+            if (!withTemplates) return emptyList()
+            val t = doc.templateOf(k)
+            if (t.custom != null || !TemplateStrokes.supported(t.background)) return emptyList()
+            return convert(TemplateStrokes.strokes(t.background, doc.format.width.toFloat(), doc.format.height.toFloat()), 0f)
+        }
+        return (0..max(0, last)).map { k -> templateLines(k) + convert(perPage[k], doc.pageTop(k)) }
     }
 
     private fun convert(strokes: List<RStroke>, top: Float): List<SdocxStroke> {
@@ -88,14 +92,14 @@ object NotesExport {
     }
 
     fun buildSdocx(
-        doc: SketchDocument, title: String, markShapes: Boolean = false, pageColor: Int = WHITE, template: PageBackground? = null,
+        doc: SketchDocument, title: String, markShapes: Boolean = false, pageColor: Int = WHITE, templates: Boolean = false,
     ): ByteArray =
         SdocxWriter.buildPages(
             title = title,
             pageWidth = doc.format.width,
             pageHeight = doc.format.height,
             background = pageColor,
-            pages = toSdocxPages(doc, template),
+            pages = toSdocxPages(doc, templates),
             markShapes = markShapes,
         ).deflatedBytes()
 
@@ -105,11 +109,11 @@ object NotesExport {
      * Schreibt die Notiz in den App-Cache (für Samsung Notes/Teilen) und zusätzlich nach
      * „Download/Skizzenblock“, damit sie auch über „Eigene Dateien“ geöffnet werden kann.
      */
-    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE, template: PageBackground? = null): Exported {
+    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE, templates: Boolean = false): Exported {
         val now = Date()
         val title = title(now)
         val name = fileStem(now) + ".sdocx"
-        val bytes = buildSdocx(doc, title, markShapes, pageColor, template)
+        val bytes = buildSdocx(doc, title, markShapes, pageColor, templates)
         val dir = File(context.cacheDir, "export").apply { mkdirs() }
         dir.listFiles()?.forEach { if (it.name.endsWith(".sdocx")) it.delete() }
         val file = File(dir, name)
@@ -212,15 +216,17 @@ object NotesExport {
      * Vorschaubild einzelner Elemente (z. B. für „Begradigen“ und „In Text“). [area] = Seitenrechteck
      * [l, t, r, b]; ohne Angabe die Grenzen der Elemente. Weißer Hintergrund.
      */
-    fun renderItems(items: List<de.nachhilfemanager.skizze.model.Item>, area: FloatArray? = null, maxSide: Int = 1400): Bitmap? {
+    fun renderItems(
+        items: List<de.nachhilfemanager.skizze.model.Item>, area: FloatArray? = null, maxSide: Int = 1400, transparent: Boolean = false,
+    ): Bitmap? {
         if (items.isEmpty()) return null
         val bb = area ?: ItemRender.bounds(items.flatMap { ItemRender.strokes(it) })
-        val pad = 8f
+        val pad = if (area != null) 0f else 8f
         val l = bb[0] - pad; val t = bb[1] - pad; val r = bb[2] + pad; val b = bb[3] + pad
         val scale = min(3f, maxSide / max(r - l, b - t))
         val bmp = Bitmap.createBitmap(max(1, ceil((r - l) * scale).toInt()), max(1, ceil((b - t) * scale).toInt()), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(0xFFFFFFFF.toInt())
+        if (!transparent) c.drawColor(0xFFFFFFFF.toInt())
         c.scale(scale, scale)
         c.translate(-l, -t)
         drawItems(c, items)

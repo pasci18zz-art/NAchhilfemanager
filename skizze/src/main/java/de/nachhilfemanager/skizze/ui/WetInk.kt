@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.os.Build
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.graphics.lowlatency.CanvasFrontBufferedRenderer
 
@@ -45,6 +46,25 @@ class WetInk(val surface: SurfaceView) {
             }
         })
     }.getOrNull()
+
+    init {
+        // Beim Start (und nach dem Zurückkehren in die App) ist der Puffer der Oberfläche nicht unbedingt leer –
+        // er lag dann deckend über der Skizze, bis der erste Strich ihn geleert hat. Darum sofort leeren.
+        runCatching {
+            surface.holder.addCallback(object : SurfaceHolder.Callback {
+                override fun surfaceCreated(holder: SurfaceHolder) = clearSoon()
+                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = clearSoon()
+                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+            })
+        }
+    }
+
+    private fun clearSoon() {
+        clear()
+        // Der Renderer richtet sich selbst im selben Rückruf ein – ein Bild später noch einmal sicher leeren
+        surface.postOnAnimation { clear() }
+        surface.postDelayed({ clear() }, 120)
+    }
 
     val isValid: Boolean get() = renderer?.let { runCatching { it.isValid() }.getOrDefault(false) } ?: false
 

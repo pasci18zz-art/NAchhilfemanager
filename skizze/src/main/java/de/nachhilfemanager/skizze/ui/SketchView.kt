@@ -111,10 +111,8 @@ class SketchView(context: Context) : View(context) {
             invalidate()
         }
 
-    var background = PageBackground.GRID
-        set(value) { field = value; invalidate() }
-    /** Eigene Seitenvorlage (Bild), überdeckt die eingebaute Vorlage. */
-    var templateBitmap: android.graphics.Bitmap? = null
+    /** Bilder der eigenen Vorlagen (Name → Bild); welche Seite welche Vorlage hat, steht im Dokument. */
+    var templateBitmaps: Map<String, android.graphics.Bitmap> = emptyMap()
         set(value) { if (field !== value) { field = value; invalidate() } }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
@@ -178,6 +176,12 @@ class SketchView(context: Context) : View(context) {
         typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
     }
     private val hoverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private var zoomBadgeUntil = 0L
+    private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2D33.toInt() }
+    private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt(); textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+    }
     private val accent = 0xFF3E7BFA.toInt()
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.4f * density; color = accent
@@ -390,6 +394,20 @@ class SketchView(context: Context) : View(context) {
     }
 
     /** Fügt Elemente (z. B. aus der Zwischenablage) leicht versetzt ein und wählt sie aus. */
+    /** Zu Seite [k] scrollen (Seitenleiste): Oberkante der Seite oben in den sichtbaren Bereich, sanft. */
+    fun scrollToPage(k: Int) {
+        if (width == 0) return
+        stopFling()
+        val target = paddingTopPx + marginPx - document.pageTop(k.coerceIn(0, document.pageCount - 1)) * scale
+        val b = offsetBounds()
+        val y = target.coerceIn(b[2], max(b[2], b[3]))
+        scroller.startScroll(offsetX.toInt(), offsetY.toInt(), 0, (y - offsetY).toInt(), 380)
+        postOnAnimation(flingRunnable)
+    }
+
+    /** Seite, die gerade oben im sichtbaren Bereich liegt. */
+    fun visiblePage(): Int = document.pageAt(py(height / 3f))
+
     /** Notizzettel ausgewählt → was darauf liegt (Handschrift, Formen) gehört dazu und wandert mit. */
     private fun expandStickySelection() {
         val notes = document.items.filter { it is StickyItem && it.id in selected }.map { it as StickyItem }
@@ -645,7 +663,9 @@ class SketchView(context: Context) : View(context) {
     }
 
     private fun zoomAround(newZoom: Float, fx: Float, fy: Float) {
-        val z = newZoom.coerceIn(0.6f, 8f)
+        // Wie Samsung Notes: 50 % bis 600 % (100 % = Seite eingepasst)
+        val z = newZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (abs(z - zoom) > 0.0005f) { zoomBadgeUntil = SystemClock.uptimeMillis() + 900; postInvalidateOnAnimation() }
         val ux = (fx - offsetX) / scale
         val uy = (fy - offsetY) / scale
         zoom = z
@@ -792,7 +812,27 @@ class SketchView(context: Context) : View(context) {
         }
         drawLaser(canvas)
         drawHover(canvas)
+        drawZoomBadge(canvas)
     }
+
+    /** Prozentanzeige beim Zoomen (wie in Samsung Notes), blendet nach kurzer Zeit aus. */
+    private fun drawZoomBadge(canvas: Canvas) {
+        val left = zoomBadgeUntil - SystemClock.uptimeMillis()
+        if (left <= 0) return
+        val a = (left / 250f).coerceIn(0f, 1f)
+        val label = "${(zoom * 100).roundToIntSafe()} %"
+        badgeText.textSize = 15f * density
+        val tw = badgeText.measureText(label)
+        val cx = width / 2f; val top = paddingTopPx + 14f * density
+        val h = 34f * density; val w = tw + 32f * density
+        badgeBg.alpha = (210 * a).toInt()
+        badgeText.alpha = (255 * a).toInt()
+        canvas.drawRoundRect(cx - w / 2, top, cx + w / 2, top + h, h / 2, h / 2, badgeBg)
+        canvas.drawText(label, cx, top + h / 2 + badgeText.textSize * 0.35f, badgeText)
+        postInvalidateOnAnimation()
+    }
+
+    private fun Float.roundToIntSafe() = kotlin.math.round(this).toInt()
 
     /** Seiten mit Schatten, Papierfarbe und Vorlage; darunter „Seite hinzufügen“. */
     private fun drawPages(canvas: Canvas, sc: Float) {
@@ -814,11 +854,12 @@ class SketchView(context: Context) : View(context) {
             }
             canvas.save()
             canvas.clipRect(offsetX, top, offsetX + w, top + onePageH * sc)
-            val tpl = templateBitmap
+            val t = document.templateOf(k)
+            val tpl = t.custom?.let { templateBitmaps[it] }
             if (tpl != null) {
                 canvas.drawBitmap(tpl, null, RectF(offsetX, top, offsetX + w, top + onePageH * sc), bitmapPaint)
             } else {
-                drawTemplate(canvas, sc, top)
+                drawTemplate(canvas, sc, top, t.background)
             }
             canvas.restore()
         }
@@ -1103,8 +1144,7 @@ class SketchView(context: Context) : View(context) {
      * Seitenvorlage einer Seite (Oberkante [top] in px). Maße in Seiteneinheiten: 720 Einheiten ≈ 20 cm,
      * also 18 Einheiten ≈ 5 mm. Nur Anzeige, kein Export.
      */
-    private fun drawTemplate(canvas: Canvas, sc: Float, top: Float) {
-        val bg = background
+    private fun drawTemplate(canvas: Canvas, sc: Float, top: Float, bg: PageBackground) {
         if (bg == PageBackground.PLAIN) return
         val left = offsetX
         val visT = max(top, 0f); val visB = min(top + onePageH * sc, height.toFloat())
@@ -2285,6 +2325,8 @@ class SketchView(context: Context) : View(context) {
         /** Zeilenhöhe der Schreibhilfe (zwei Kästchen). */
         const val ROW_HEIGHT = 36f
         const val LASER_FADE_MS = 600L
+        const val MIN_ZOOM = 0.5f
+        const val MAX_ZOOM = 6f
         /** So lange bleibt der schnelle Puffer nach dem Absetzen stehen, bis der fertige Strich sicher gezeichnet ist. */
         const val WET_CLEAR_MS = 90L
 
