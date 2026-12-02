@@ -391,3 +391,13 @@ fun DrawScope.objectsGlyph(c: Color, accent: Color) {
     drawCircle(c, 4.6f, Offset(16.5f, 7.5f), style = st)
     drawPath(poly(14.5f, 21f, 18f, 14.5f, 21.5f, 21f), c, style = st)
 }
+
+/** Notizzettel mit umgeknickter Ecke. */
+fun DrawScope.stickyGlyph(c: Color, paper: Color) {
+    val p = Path().apply { moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 14.5f); lineTo(14.5f, 20f); lineTo(4f, 20f); close() }
+    drawPath(p, paper)
+    drawPath(p, c, style = Stroke(SW, join = StrokeJoin.Round))
+    drawPath(Path().apply { moveTo(20f, 14.5f); lineTo(14.5f, 14.5f); lineTo(14.5f, 20f) }, c, style = Stroke(SW, join = StrokeJoin.Round))
+    drawLine(c, Offset(7.5f, 9f), Offset(16.5f, 9f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+    drawLine(c, Offset(7.5f, 12.5f), Offset(12.5f, 12.5f), strokeWidth = 1.3f, cap = StrokeCap.Round)
+}

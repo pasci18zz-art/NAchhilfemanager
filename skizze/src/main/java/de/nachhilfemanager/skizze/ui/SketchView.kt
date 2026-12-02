@@ -36,6 +36,7 @@ import de.nachhilfemanager.skizze.model.ShapeRecognizer
 import de.nachhilfemanager.skizze.model.SketchDocument
 import de.nachhilfemanager.skizze.model.StrokeFont
 import de.nachhilfemanager.skizze.model.StrokeGeometry
+import de.nachhilfemanager.skizze.model.StickyItem
 import de.nachhilfemanager.skizze.model.TextItem
 import java.util.IdentityHashMap
 import kotlin.math.PI
@@ -384,6 +385,45 @@ class SketchView(context: Context) : View(context) {
     }
 
     /** Fügt Elemente (z. B. aus der Zwischenablage) leicht versetzt ein und wählt sie aus. */
+    /** Notizzettel ausgewählt → was darauf liegt (Handschrift, Formen) gehört dazu und wandert mit. */
+    private fun expandStickySelection() {
+        val notes = document.items.filter { it is StickyItem && it.id in selected }.map { it as StickyItem }
+        if (notes.isEmpty()) return
+        for (n in notes) {
+            val poly = n.corners()
+            val idx = document.indexOf(n.id)
+            for (k in idx + 1 until document.items.size) {
+                val item = document.items[k]
+                if (item.id in selected) continue
+                val b = rendered(item).bounds
+                val cx = (b[0] + b[2]) / 2; val cy = (b[1] + b[3]) / 2
+                if (ItemRender.pointInPolygon(poly, cx, cy)) selected += item.id
+            }
+        }
+    }
+
+    /** Neuen Notizzettel mitten in den sichtbaren Ausschnitt legen (ausgewählt). Gibt seine ID zurück. */
+    fun insertSticky(text: String, color: Int): Long {
+        val size = StickyItem.SIZE
+        val cx = clampX(px(width / 2f)) - size / 2f; val cy = clampY(py(height / 2f)) - size / 2f
+        val note = StickyItem(document.newId(), text, color, size, size, Affine.translate(cx.coerceAtLeast(0f), cy.coerceAtLeast(0f)))
+        document.items.add(note)
+        selected.clear(); selected += note.id
+        editShapeId = null
+        edited()
+        return note.id
+    }
+
+    fun sticky(id: Long): StickyItem? = document.find(id) as? StickyItem
+
+    /** Text und Farbe eines Notizzettels ändern. */
+    fun updateSticky(id: Long, text: String, color: Int) {
+        val i = document.indexOf(id)
+        val n = document.items.getOrNull(i) as? StickyItem ?: return
+        document.items[i] = n.withText(text).withColor(color)
+        edited()
+    }
+
     /**
      * Objekt aus der Bibliothek einfügen: in die Mitte des sichtbaren Seitenausschnitts, mit neuen IDs, gleich
      * ausgewählt (zum Verschieben und Skalieren).
@@ -421,6 +461,7 @@ class SketchView(context: Context) : View(context) {
             is InkItem -> InkItem(it.id, it.pen, it.color, if (it.pen == PenType.TEXTMARKER) width * 5f else width, it.points, it.pressures)
             is ShapeItem -> it.copy(strokeWidth = width)
             is TextItem -> it.withWeight(width / max(0.01f, it.m.scale))
+            is StickyItem -> it
         }
     }
 
@@ -1208,6 +1249,7 @@ class SketchView(context: Context) : View(context) {
                 canArrow = shapes.any { it.canArrow },
                 canAddPoint = items.size == 1 && shapes.size == 1 && (shapes[0].kind == ShapeKind.CURVE || shapes[0].kind == ShapeKind.POLYGON),
                 hasInk = items.any { it is InkItem && it.pen != PenType.TEXTMARKER },
+                stickyId = items.filterIsInstance<StickyItem>().singleOrNull()?.id,
             ),
         )
     }
@@ -1579,6 +1621,7 @@ class SketchView(context: Context) : View(context) {
                     is InkItem -> item.color
                     is ShapeItem -> item.strokeColor
                     is TextItem -> item.color
+                    is StickyItem -> item.color
                 }
                 item is ShapeItem && item.hasFill && ItemRender.fillPolygon(item)?.let { ItemRender.pointInPolygon(it, ux, uy) } == true -> item.fillColor
                 else -> continue
@@ -2093,6 +2136,7 @@ class SketchView(context: Context) : View(context) {
             // Tippen: oberstes Element unter dem Stift
             val r = 8f * density / scale
             val hit = document.items.lastOrNull { ItemRender.hitTest(it, ItemRender.strokes(it), px(x), py(y), r) }
+                ?: document.items.lastOrNull { it is StickyItem && ItemRender.pointInPolygon(it.corners(), px(x), py(y)) }
             if (hit != null) selected += hit.id
         } else {
             val poly = rect?.let { floatArrayOf(it[0], it[1], it[2], it[1], it[2], it[3], it[0], it[3]) } ?: pts
@@ -2104,6 +2148,7 @@ class SketchView(context: Context) : View(context) {
                 if (inside > 0 && inside >= 0.6f * (s.size / 2)) selected += item.id
             }
         }
+        expandStickySelection()
         notifySelection()
         invalidate()
     }
@@ -2121,6 +2166,7 @@ class SketchView(context: Context) : View(context) {
     /** Darf der Radierer dieses Element entfernen? Text nie, Formen nur wenn eingeschaltet. */
     private fun erasable(item: Item): Boolean = when (item) {
         is TextItem -> false
+        is StickyItem -> config.eraseShapes
         is ShapeItem -> config.eraseShapes
         // „Nur Textmarker radieren“ gilt auch für die S-Pen-Taste (wie in Samsung Notes)
         is InkItem -> !config.eraseHighlighterOnly || item.pen == PenType.TEXTMARKER

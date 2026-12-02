@@ -51,11 +51,54 @@ object ItemRender {
         is InkItem -> inkStrokes(item)
         is ShapeItem -> shapeStrokes(item)
         is TextItem -> textStrokes(item)
+        is StickyItem -> stickyStrokes(item)
     }
 
-    fun fills(item: Item): List<RFill> =
-        if (item is ShapeItem && item.hasFill) fillPolygon(item)?.let { listOf(RFill(it, item.fillColor)) } ?: emptyList()
-        else emptyList()
+    fun fills(item: Item): List<RFill> = when {
+        item is ShapeItem && item.hasFill -> fillPolygon(item)?.let { listOf(RFill(it, item.fillColor)) } ?: emptyList()
+        item is StickyItem -> listOf(RFill(item.corners(), item.color))
+        else -> emptyList()
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Notizzettel
+    // -----------------------------------------------------------------------------------------
+
+    /** Zettel als Fläche mit Rahmen (wie eine gefüllte Form) plus Text – so kommt er auch in Samsung Notes an. */
+    private fun stickyStrokes(n: StickyItem): List<RStroke> {
+        val border = composite(darker(n.color), 1f)
+        val card = ShapeItem(n.id, ShapeKind.POLYGON, n.corners(), border, 1.2f * n.m.scale, n.color)
+        val out = ArrayList(shapeStrokes(card))
+        val w = max(0.3f, n.m.scale * StickyItem.TEXT_SIZE * StrokeFont.WEIGHT)
+        for (line in stickyLines(n)) out += RStroke(n.m.apply(line), w, 0xFF2B2B2B.toInt(), RKind.PEN)
+        return out
+    }
+
+    /** Text des Zettels umgebrochen auf die Zettelbreite (lokale Koordinaten). */
+    fun stickyLines(n: StickyItem): List<FloatArray> {
+        if (n.text.isBlank() || !StrokeFont.isLoaded) return emptyList()
+        val size = StickyItem.TEXT_SIZE
+        val maxW = n.w - 2 * StickyItem.PADDING
+        val rows = ArrayList<String>()
+        for (para in n.text.split('\n')) {
+            var line = ""
+            for (word in para.split(' ')) {
+                val cand = if (line.isEmpty()) word else "$line $word"
+                if (line.isNotEmpty() && StrokeFont.lineWidth(cand, size) > maxW) { rows += line; line = word } else line = cand
+            }
+            rows += line
+        }
+        val lineH = size * StrokeFont.LINE_SPACING
+        val maxRows = max(1, ((n.h - 2 * StickyItem.PADDING) / lineH).toInt())
+        val shown = rows.take(maxRows).joinToString("\n")
+        val shift = Affine.translate(StickyItem.PADDING, StickyItem.PADDING)
+        return StrokeFont.layout(shown, size).map { shift.apply(it) }
+    }
+
+    private fun darker(c: Int): Int {
+        fun ch(shift: Int) = (((c ushr shift) and 0xFF) * 0.72f).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
 
     fun withAlpha(color: Int, alpha: Float): Int = ((alpha.coerceIn(0f, 1f) * 255).toInt() shl 24) or (color and 0xFFFFFF)
 

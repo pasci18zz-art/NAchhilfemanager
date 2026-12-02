@@ -21,8 +21,8 @@ android {
         applicationId = "de.nachhilfemanager.skizze"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.8.0"
+        versionCode = 11
+        versionName = "1.9.0"
         vectorDrawables { useSupportLibrary = true }
         // Galaxy-Tablets und -Smartphones sind 64-Bit-ARM – spart die Bibliotheken der anderen Prozessoren
         ndk { abiFilters += listOf("arm64-v8a") }

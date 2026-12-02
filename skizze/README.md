@@ -19,13 +19,15 @@ Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben u
 | ![Stift-Pop-up](../docs/screenshots/skizze_stift_popup.png) | ![Lineal](../docs/screenshots/skizze_lineal.png) |
 | **Geodreieck** | **Objekte-Bibliothek** |
 | ![Geodreieck](../docs/screenshots/skizze_geodreieck.png) | ![Objekte](../docs/screenshots/skizze_objekte.png) |
+| **Notizzettel mit Text und Handschrift** | |
+| ![Notizzettel](../docs/screenshots/skizze_notizzettel.png) | |
 
 Skizzenblock ist eine **eigene App** mit eigenem Namen, Logo und eigenen Symbolen. Bedienung, Aufbau, Einstellungen
 und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzeichen werden nicht verwendet.
 
 ## Installation
 
-`apk/Skizzenblock-1.8.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.9.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -127,6 +129,17 @@ Stempel …) einmal speichern und immer wieder einfügen – auch in anderen Ski
   Seite, ist gleich ausgewählt und lässt sich verschieben, drehen und in Breite und Höhe ziehen.
 - **Lange drücken** auf ein Objekt: umbenennen oder löschen. Zuletzt benutzte Objekte stehen vorn.
 - Eingefügte Objekte sind normale Striche und Formen und kommen ganz normal nach Samsung Notes.
+
+## Notizzettel
+
+Symbol **Notizzettel** in der Leiste: Ein farbiger Zettel erscheint in der Mitte, dazu ein Fenster für Text
+und Farbe (sechs Zettelfarben). Auf den Zettel kannst du außerdem mit dem Stift schreiben oder zeichnen.
+
+- Zettel antippen (Auswahl): Alles, was darauf liegt, gehört dazu – verschieben, drehen und skalieren geht
+  zusammen. In der Aktionsleiste: **„Notizzettel bearbeiten“** für Text und Farbe.
+- **In Samsung Notes** kommt der Zettel als farbige Fläche mit Rahmen, Text und deiner Handschrift an.
+  Ein echter Samsung-Notizzettel ist nicht möglich: Eine Beispielnotiz zeigte, dass Samsung Notizzettel
+  nicht als eigenes Objekt in der Notizdatei speichert (der Text stand dort als normaler Notiztext).
 
 ## Lineal und Geodreieck
 

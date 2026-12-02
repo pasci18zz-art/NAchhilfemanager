@@ -152,6 +152,37 @@ class TextItem(
     fun withWeight(w: Float) = TextItem(id, text, size, color, w, m)
 }
 
+/**
+ * Notizzettel: farbiger Zettel (lokal [w] × [h] Einheiten, auf die Seite abgebildet mit [m]) mit Text.
+ * Handschrift darauf sind normale Striche, die beim Verschieben mitwandern.
+ */
+class StickyItem(
+    override val id: Long,
+    val text: String,
+    /** Papierfarbe des Zettels (deckend). */
+    val color: Int,
+    val w: Float,
+    val h: Float,
+    val m: Affine,
+) : Item() {
+    override fun transformed(m: Affine) = StickyItem(id, text, color, w, h, m * this.m)
+    /** Farbe ändern betrifft den Zettel nicht (sonst würde er dunkel) – dafür gibt es [withColor]. */
+    override fun recolored(color: Int) = this
+    override fun withId(newId: Long) = StickyItem(newId, text, color, w, h, m)
+    fun withText(t: String) = StickyItem(id, t, color, w, h, m)
+    fun withColor(c: Int) = StickyItem(id, text, c, w, h, m)
+
+    /** Ecken auf der Seite (oben links, oben rechts, unten rechts, unten links). */
+    fun corners(): FloatArray = m.apply(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h))
+
+    companion object {
+        const val SIZE = 200f
+        const val TEXT_SIZE = 17f
+        const val PADDING = 14f
+        val COLORS = listOf(0xFFFFF0A0, 0xFFFFD3DE, 0xFFCFE6FF, 0xFFD6F4CF, 0xFFFFDDB3, 0xFFE7DBFF).map { it.toInt() }
+    }
+}
+
 /** Seitenformat. Maße wie in Samsung Notes. */
 enum class PageFormat(val width: Int, val height: Int) {
     PORTRAIT(720, 1018),
@@ -256,6 +287,14 @@ class SketchDocument(
                     d.writeBoolean(item.pressures != null)
                     item.pressures?.forEach { d.writeFloat(it) }
                 }
+                is StickyItem -> {
+                    d.writeByte(3)
+                    d.writeUTF(item.text)
+                    d.writeInt(item.color)
+                    d.writeFloat(item.w)
+                    d.writeFloat(item.h)
+                    item.m.values().forEach { d.writeFloat(it) }
+                }
                 is TextItem -> {
                     d.writeByte(2)
                     d.writeUTF(item.text)
@@ -282,7 +321,7 @@ class SketchDocument(
 
     companion object {
         private const val MAGIC = 0x534B5A31 // "SKZ1"
-        private const val VERSION = 4
+        private const val VERSION = 5
         const val PAGE_GAP = 28f
 
         const val MAX_PAGES = 200
@@ -321,6 +360,14 @@ class SketchDocument(
                             val pts = FloatArray(pc * 2) { d.readFloat() }
                             val pr = if (d.readBoolean()) FloatArray(pc) { d.readFloat() } else null
                             list.add(InkItem(id, pen, color, size, pts, pr))
+                        }
+                        3 -> {
+                            val text = d.readUTF()
+                            val color = d.readInt()
+                            val w = d.readFloat()
+                            val h = d.readFloat()
+                            val v = FloatArray(6) { d.readFloat() }
+                            list.add(StickyItem(id, text, color, w, h, Affine(v[0], v[1], v[2], v[3], v[4], v[5])))
                         }
                         2 -> {
                             val text = d.readUTF()

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -871,6 +872,36 @@ class SketchUiTest {
             assertEquals("Atom", vm.objects.single().name)
             scenario.step { vm.deleteObject(vm.objects.single().id) }
             assertEquals(0, vm.objects.size)
+        }
+    }
+
+    @Test
+    fun stickyNoteWithTextAndHandwritingMovesTogether() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            compose.onNodeWithTag("notizzettel").performClick(); settle(6)
+            compose.onNodeWithTag("zettelText").performTextInput("Elektronegativität: F > O > N")
+            compose.onNodeWithText("Fertig").performClick(); settle(6)
+            val note = vm.document.items.single() as de.nachhilfemanager.skizze.model.StickyItem
+            assertEquals("Elektronegativität: F > O > N", note.text)
+            // Mit dem Stift auf den Zettel schreiben
+            val c = note.corners()
+            scenario.step { vm.selectTool(Tool.PEN) }
+            scenario.step { pen(view, wobblyLine(c[0] + 30f, c[1] + 150f, c[0] + 170f, c[1] + 155f)) }
+            assertEquals(2, vm.document.items.size)
+            compose.onRoot().captureRoboImage("build/screens/34_notizzettel.png")
+            // Zettel antippen (Auswahl): die Handschrift darauf gehört dazu
+            scenario.step { vm.selectTool(Tool.SELECT) }
+            scenario.step { pen(view, listOf((c[0] + 180f) to (c[1] + 20f))) }
+            assertEquals(2, vm.selection?.count)
+            assertNotNull(vm.selection?.stickyId)
+            // Export: Zettel (Fläche, Rahmen, Text) und Handschrift kommen als Striche an
+            val strokes = NotesExport.toSdocxStrokes(vm.exportCopy())
+            assertTrue("Zettel + Text + Handschrift: ${strokes.size}", strokes.size > 20)
+            // Speichern/Laden
+            val out = java.io.ByteArrayOutputStream(); vm.exportCopy().writeTo(out)
+            val back = de.nachhilfemanager.skizze.model.SketchDocument.readFrom(ByteArrayInputStream(out.toByteArray()))
+            assertEquals(note.text, (back.items[0] as de.nachhilfemanager.skizze.model.StickyItem).text)
         }
     }
 

@@ -550,6 +550,12 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteObject(id: String) { library.delete(id); objects = library.list(); objectThumbs = objectThumbs - id }
 
+    /** Zuletzt benutzte Notizzettel-Farbe. */
+    var lastStickyColor by mutableIntStateOf(prefs.getInt("zettelFarbe", de.nachhilfemanager.skizze.model.StickyItem.COLORS[0]))
+        private set
+
+    fun rememberStickyColor(c: Int) { lastStickyColor = c; prefs.edit().putInt("zettelFarbe", c).apply() }
+
     /** Vorschlag für den Namen eines neuen Objekts. */
     fun nextObjectName(): String = "Objekt ${objects.size + 1}"
 

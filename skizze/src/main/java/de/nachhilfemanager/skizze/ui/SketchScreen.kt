@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CopyAll
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.East
 import androidx.compose.material.icons.rounded.FlipToBack
@@ -177,6 +178,8 @@ fun SketchScreen(
     // Objekte-Bibliothek: Auswahl, die gespeichert werden soll / Objekt, das umbenannt wird
     var saveObjectFor by remember { mutableStateOf<List<de.nachhilfemanager.skizze.model.Item>?>(null) }
     var editObject by remember { mutableStateOf<de.nachhilfemanager.skizze.model.SavedObject?>(null) }
+    // Notizzettel, der gerade beschriftet wird
+    var editSticky by remember { mutableStateOf<de.nachhilfemanager.skizze.model.StickyItem?>(null) }
     // Stift-Pop-up: Position der Stiftspitze (px im Wurzel-Layout) oder null
     var penPopupAt by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var lastPenPopupAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
@@ -207,6 +210,13 @@ fun SketchScreen(
     }
 
     fun startPick() { openPanel = null; vm.startColorPick() }
+
+    /** Neuer Notizzettel: in die Mitte, ausgewählt, gleich zum Beschriften. */
+    fun newSticky() {
+        openPanel = null
+        if (vm.config.tool != Tool.SELECT) vm.selectTool(Tool.SELECT)
+        view?.let { v -> v.post { val id = v.insertSticky("", vm.lastStickyColor); editSticky = v.sticky(id) } }
+    }
 
     /** Objekt einfügen: Auswahlwerkzeug an, Objekt in die Mitte, ausgewählt zum Verschieben/Skalieren. */
     fun insertObject(id: String) {
@@ -249,6 +259,7 @@ fun SketchScreen(
                 onColorMenu = { slotIndex = null; openPanel = if (openPanel == Panel.COLORS && slotIndex == null) null else Panel.COLORS },
                 onRuler = { openPanel = if (openPanel == Panel.RULER) null else Panel.RULER },
                 onLibrary = { openPanel = if (openPanel == Panel.LIBRARY) null else Panel.LIBRARY },
+                onSticky = ::newSticky,
                 onExitFullscreen = { fullscreen = false },
                 modifier = m,
             )
@@ -333,7 +344,8 @@ fun SketchScreen(
                 )
 
                 vm.selection?.let { sel ->
-                    SelectionBar(sel, vm, view, onStraighten = ::startCleanup, onSaveObject = { saveObjectFor = view?.selectedItems().orEmpty() })
+                    SelectionBar(sel, vm, view, onStraighten = ::startCleanup, onSaveObject = { saveObjectFor = view?.selectedItems().orEmpty() },
+                        onEditSticky = { id -> editSticky = view?.sticky(id) })
                 }
 
                 if (vm.config.padActive) {
@@ -495,6 +507,14 @@ fun SketchScreen(
             text = { Text("Alle Striche, Formen und Texte dieser Seite werden entfernt. Mit „Rückgängig“ holst du sie zurück.") },
             confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Abbrechen") } },
+        )
+    }
+
+    editSticky?.let { n ->
+        StickyDialog(
+            initialText = n.text, initialColor = n.color,
+            onSave = { text, color -> vm.rememberStickyColor(color); view?.updateSticky(n.id, text, color) },
+            onDismiss = { editSticky = null },
         )
     }
 
@@ -740,6 +760,7 @@ private fun ToolRow(
     onColorMenu: () -> Unit,
     onRuler: () -> Unit,
     onLibrary: () -> Unit,
+    onSticky: () -> Unit,
     onExitFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -841,6 +862,9 @@ private fun ToolRow(
             }
             BarIcon("Objekte", active = openPanel == Panel.LIBRARY, modifier = anchorMod(Panel.LIBRARY).testTag("objekte"), onClick = onLibrary) {
                 objectsGlyph(ic, Color(0xFFFFC94D))
+            }
+            BarIcon("Notizzettel", modifier = Modifier.testTag("notizzettel"), onClick = onSticky) {
+                stickyGlyph(ic, Color(0xFFFFE27A))
             }
             BarIcon(
                 "Lineal", active = c.ruler != RulerKind.NONE || openPanel == Panel.RULER, modifier = anchorMod(Panel.RULER),
@@ -955,7 +979,9 @@ private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit, on
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onStraighten: () -> Unit, onSaveObject: () -> Unit) {
+private fun SelectionBar(
+    sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onStraighten: () -> Unit, onSaveObject: () -> Unit, onEditSticky: (Long) -> Unit,
+) {
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf<String?>(null) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
@@ -983,6 +1009,7 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
                     BarAction(Icons.Rounded.ContentCopy, "Kopieren") { view?.let { vm.copyToClipboard(it.selectedItems()) } }
                     BarAction(Icons.Rounded.ContentCut, "Ausschneiden") { view?.let { vm.copyToClipboard(it.selectedItems()); it.deleteSelection() } }
                     BarAction(Icons.Rounded.CopyAll, "Duplizieren") { view?.duplicateSelection() }
+                    if (sel.stickyId != null) BarAction(Icons.Rounded.EditNote, "Notizzettel bearbeiten") { onEditSticky(sel.stickyId) }
                     BarAction(Icons.Rounded.BookmarkAdd, "Als Objekt speichern") { onSaveObject() }
                     BarAction(Icons.Rounded.Delete, "Löschen") { view?.deleteSelection() }
                     BarAction(Icons.Rounded.Palette, "Stil ändern", active = expanded == "stil") { expanded = if (expanded == "stil") null else "stil" }

@@ -84,4 +84,6 @@ data class SelectionInfo(
     val canAddPoint: Boolean,
     /** Handschrift dabei (für „In Text“ und „Begradigen“). */
     val hasInk: Boolean,
+    /** Genau ein Notizzettel ausgewählt (mit dem, was darauf liegt). */
+    val stickyId: Long? = null,
 )
