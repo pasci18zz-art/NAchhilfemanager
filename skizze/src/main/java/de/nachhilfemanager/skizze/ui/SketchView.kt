@@ -151,7 +151,11 @@ class SketchView(context: Context) : View(context) {
     private val addPageSpace get() = if (showAddPage) 76f * density else 0f
 
     // Darstellung
-    private class Rendered(val strokes: List<RStroke>, val paths: List<Path>, val fills: List<Pair<RFill, Path>>, val bounds: FloatArray)
+    private class Rendered(
+        val strokes: List<RStroke>, val paths: List<Path>, val fills: List<Pair<RFill, Path>>, val bounds: FloatArray,
+        /** Strich mit fließender Breite als eine Fläche (Füller, Pinsel, Kalligrafie) – statt der Stücke. */
+        val body: Path? = null, val bodyColor: Int = 0,
+    )
     private val renderCache = IdentityHashMap<Item, Rendered>()
     private var node: RenderNode? = null
     private var nodeDirty = true
@@ -226,6 +230,9 @@ class SketchView(context: Context) : View(context) {
     private var wetStroke = false
     private var wetSent = 0
     private val clearWet = Runnable { wetInk?.clear() }
+    private val livePath = Path()
+    /** Geglätteter Stiftdruck (S-Pen-Druck schwankt sonst von Punkt zu Punkt → Breite zittert). */
+    private var smoothPressure = -1f
 
     // Schwebender S Pen (Stiftvorschau)
     private var hoverX = -1f
@@ -283,13 +290,11 @@ class SketchView(context: Context) : View(context) {
         private set
     private var caretLineStart = 40f
 
-    /** Nur für das Doppeltippen (Zoom zurücksetzen); Verschieben und Zoomen macht [navigate]. */
+    /** Gesten-Erkennung (ohne Doppeltipp-Zoom); Verschieben und Zoomen macht [navigate]. */
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
-        override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (abs(zoom - 1f) > 0.02f) fitToScreen() else zoomAround(2f, e.x, e.y)
-            return true
-        }
+        // Kein Doppeltipp-Zoom: ein versehentlicher Doppeltipp mit Handballen oder Finger ließ die Seite nach oben
+        // springen (Samsung Notes hat das auch nicht). Zoomen geht mit zwei Fingern.
     })
 
     // Verschieben + Zoomen mit denselben Fingern, danach läuft die Seite weiter (Fling)
@@ -588,10 +593,36 @@ class SketchView(context: Context) : View(context) {
         invalidate()
     }
 
+    /**
+     * Größe der Zeichenfläche ändert sich (Tastatur, Systemleisten im Vollbild, Werkzeugleiste, Drehen):
+     * Ausschnitt halten statt neu einpassen – sonst springt die Seite nach oben und der Zoom geht verloren.
+     */
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        fitPending = true
-        applyFit()
+        if (oldw <= 0 || oldh <= 0 || fitPending) {
+            fitPending = true
+            applyFit()
+            return
+        }
+        stopFling()
+        if (w != oldw) {
+            // Breite geändert (z. B. gedreht): Einpassung neu berechnen, Zoom behalten,
+            // der Seitenpunkt oben in der Mitte bleibt oben in der Mitte
+            val ux = (oldw / 2f - offsetX) / scale
+            val uy = (paddingTopPx - offsetY) / scale
+            fitFor(w, h)?.let { fitScale = it }
+            offsetX = w / 2f - ux * scale
+            offsetY = paddingTopPx - uy * scale
+        }
+        clampOffset()
+        viewportChanged()
+    }
+
+    private fun fitFor(w: Int, h: Int): Float? {
+        val availW = w - 2 * marginPx
+        val availH = h - paddingTopPx - paddingBottomPx - 2 * marginPx
+        if (availW <= 0 || availH <= 0) return null
+        return min(availW / pageW, availH / onePageH)
     }
 
     private fun applyFit() {
@@ -607,7 +638,7 @@ class SketchView(context: Context) : View(context) {
             fitPending = false
             clampOffset()
         } else {
-            fitScale = newFit
+            // Kein neues Einpassen: Maßstab bleibt, nur in den erlaubten Bereich schieben
             clampOffset()
         }
         viewportChanged()
@@ -669,7 +700,9 @@ class SketchView(context: Context) : View(context) {
         val strokes = ItemRender.strokes(item)
         val visible = strokes.filter { !it.exportOnly }
         val fills = ItemRender.fills(item).map { it to pathOf(it.poly, close = true) }
-        Rendered(visible, visible.map { pathOf(it.pts) }, fills, ItemRender.bounds(strokes))
+        val profile = (item as? InkItem)?.let { ItemRender.widthProfile(it) }
+        val body = if (item is InkItem && profile != null) Path().also { InkBody.add(it, item.points, profile) } else null
+        Rendered(visible, visible.map { pathOf(it.pts) }, fills, ItemRender.bounds(strokes), body, (item as? InkItem)?.color ?: 0)
     }
 
     private fun paintFor(s: RStroke): Paint {
@@ -684,6 +717,7 @@ class SketchView(context: Context) : View(context) {
         for (item in items) {
             val r = rendered(item)
             for ((f, p) in r.fills) { fillPaint.color = f.color; canvas.drawPath(p, fillPaint) }
+            if (r.body != null) { fillPaint.color = r.bodyColor; canvas.drawPath(r.body, fillPaint); continue }
             for (i in r.strokes.indices) canvas.drawPath(r.paths[i], paintFor(r.strokes[i]))
         }
     }
@@ -935,12 +969,18 @@ class SketchView(context: Context) : View(context) {
                     return
                 }
                 if (drawPen == PenType.FUELLER || drawPen == PenType.PINSEL || drawPen == PenType.KALLIGRAFIE) {
-                    // Breite nach Druck bzw. Richtung, abschnittsweise
-                    for (i in 0 until max(1, n - 1)) {
-                        val j = min(i + 1, n - 1)
-                        strokePaint.strokeWidth = liveWidth(i, j)
-                        canvas.drawLine(activePoints[2 * i], activePoints[2 * i + 1], activePoints[2 * j] + 0.01f, activePoints[2 * j + 1], strokePaint)
+                    // Wie der fertige Strich: geglättete Kurve, Breite fließend (eine Fläche statt Stücken)
+                    val (sp, spr) = StrokeGeometry.smooth(activePoints.toArray(), activePressures.toArray(), step = max(0.4f, 1.2f / scale))
+                    val m = sp.size / 2
+                    val raw = when (drawPen) {
+                        PenType.KALLIGRAFIE -> ItemRender.calligraphyWidths(sp, drawSize)
+                        PenType.FUELLER -> FloatArray(m) { ItemRender.fuellerWidth(drawSize, spr?.getOrNull(it) ?: 0.6f) }
+                        else -> FloatArray(m) { ItemRender.pinselWidth(drawSize, spr?.getOrNull(it) ?: 0.6f, 0.5f) }
                     }
+                    livePath.rewind()
+                    InkBody.add(livePath, sp, ItemRender.smoothWidths(raw, 3))
+                    fillPaint.color = drawColor
+                    canvas.drawPath(livePath, fillPaint)
                     drawPrediction(canvas, liveWidth(max(0, n - 2), n - 1))
                     return
                 }
@@ -1768,7 +1808,9 @@ class SketchView(context: Context) : View(context) {
             if (abs(px - lx) * scale < 0.5f && abs(py - ly) * scale < 0.5f) return
         }
         activePoints.add(px); activePoints.add(py)
-        activePressures.add(if (drawStylus) pressure.coerceIn(0.05f, 1f) else 0.6f)
+        val p = if (drawStylus) pressure.coerceIn(0.05f, 1f) else 0.6f
+        smoothPressure = if (n == 0 || smoothPressure < 0f) p else smoothPressure + 0.35f * (p - smoothPressure)
+        activePressures.add(smoothPressure)
     }
 
     private fun finishDraw() {

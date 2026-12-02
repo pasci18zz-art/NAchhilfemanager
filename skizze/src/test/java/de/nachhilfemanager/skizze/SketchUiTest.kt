@@ -905,6 +905,40 @@ class SketchUiTest {
         }
     }
 
+    @Test
+    fun pageDoesNotJumpWhenCanvasSizeChanges() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { vm.addPage() }
+            // Mit dem Finger ein Stück nach unten scrollen (Seite wandert nach oben)
+            val down = SystemClock.uptimeMillis()
+            val x = view.width / 2f; val y0 = view.height * 0.8f
+            scenario.step {
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_DOWN, down, listOf(x to y0), listOf(0)))
+                for (k in 1..10) view.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, down, listOf(x to (y0 - k * 40f)), listOf(0)))
+                // langsam loslassen (kein Nachlauf)
+                for (k in 1..5) view.dispatchTouchEvent(touch(MotionEvent.ACTION_MOVE, down, listOf(x to (y0 - 400f)), listOf(0)))
+                view.dispatchTouchEvent(touch(MotionEvent.ACTION_UP, down, listOf(x to (y0 - 400f)), listOf(0)))
+            }
+            val before = view.pageRect()
+            assertTrue("gescrollt", before.top < 0f)
+            // Zeichenfläche wird kleiner (Tastatur, Systemleisten) und wieder größer: Seite bleibt stehen
+            scenario.step { view.layout(view.left, view.top, view.right, view.bottom - 300) }
+            assertEquals(before.top, view.pageRect().top, 1f)
+            assertEquals(before.width(), view.pageRect().width(), 1f)
+            scenario.step { view.layout(view.left, view.top, view.right, view.bottom + 300) }
+            assertEquals(before.top, view.pageRect().top, 1f)
+            // Füller: fließende Breite ohne Sprünge zwischen Nachbarpunkten
+            scenario.step { vm.selectPenType(PenType.FUELLER) }
+            scenario.step { pen(view, (0..60).map { i -> (150f + i * 6f) to (300f + 30f * sin(i * 0.15f)) }) }
+            val ink = vm.document.items.last() as InkItem
+            val w = de.nachhilfemanager.skizze.model.ItemRender.widthProfile(ink)!!
+            val maxStep = (1 until w.size).maxOf { kotlin.math.abs(w[it] - w[it - 1]) }
+            assertTrue("Breite ändert sich fließend: $maxStep", maxStep < 0.05f * ink.size)
+            compose.onRoot().captureRoboImage("build/screens/35_fueller_glatt.png")
+        }
+    }
+
     /** Zwei Testnotizen für das Tablet: normale Striche und mit „Samsung-Form“-Markierung (experimentell). */
     @Test
     fun writeSampleNotes() {

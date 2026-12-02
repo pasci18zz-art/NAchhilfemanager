@@ -22,6 +22,8 @@ class WetInk(val surface: SurfaceView) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val path = android.graphics.Path()
 
     /** Sichtbarer Bereich der Zeichenfläche (unter den Leisten wird nicht gezeichnet). */
     @Volatile var clipTop = 0f
@@ -60,10 +62,12 @@ class WetInk(val surface: SurfaceView) {
             canvas.drawPoint(s.pts[0], s.pts[1], paint)
             return
         }
-        for (i in 0 until n - 1) {
-            paint.strokeWidth = s.widths[i]
-            canvas.drawLine(s.pts[2 * i], s.pts[2 * i + 1], s.pts[2 * i + 2], s.pts[2 * i + 3], paint)
-        }
+        // Eine Fläche mit fließender Breite (keine Stufen zwischen den Teilstrecken)
+        val widths = FloatArray(n) { i -> s.widths[(i - 1).coerceIn(0, s.widths.size - 1)] }
+        path.rewind()
+        InkBody.add(path, s.pts, widths)
+        fill.color = s.color
+        canvas.drawPath(path, fill)
     }
 
     companion object {

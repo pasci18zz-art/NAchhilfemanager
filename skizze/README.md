@@ -27,7 +27,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.9.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.9.1.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -93,8 +93,14 @@ Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
   den Radierkreis (S-Pen-Taste gedrückt = Radierer).
 - Ein Finger verschiebt, **zwei Finger zoomen und verschieben gleichzeitig**. Hebt man einen Finger ab, geht
   das Verschieben mit dem anderen nahtlos weiter. Loslassen in der Bewegung lässt die Seite **auslaufen**
-  wie in Samsung Notes. Mit Zoom-Sperre verschieben nur zwei Finger, ohne Zoom. Doppeltippen zoomt.
+  wie in Samsung Notes. Mit Zoom-Sperre verschieben nur zwei Finger, ohne Zoom. Kein Doppeltipp-Zoom (ein
+  versehentlicher Doppeltipp mit dem Handballen ließ die Seite sonst nach oben springen).
+- Ändert sich die Größe der Zeichenfläche (Tastatur, Systemleisten im Vollbild, Drehen), bleiben Ausschnitt und
+  Zoom stehen.
 - Der Strich läuft schon beim Schreiben als glatte Kurve (wie der fertige Strich), ohne Ecken.
+- **Füller, Pinsel, Kalligrafie:** Der Strich ist eine Fläche mit fließender Breite statt vieler Stücke – keine
+  Stufen mehr. Der Stiftdruck wird geglättet, damit die Breite nicht zittert. Für Samsung Notes werden die
+  Breitenstufen feiner aufgeteilt als vorher.
 - Der Radierer prüft nur noch Striche in seiner Nähe und rechnet nichts neu – er läuft auch auf vollen
   Seiten flüssig. „Nur Textmarker radieren“ gilt auch für die S-Pen-Taste.
 - Handballen werden ignoriert.

@@ -122,10 +122,35 @@ object ItemRender {
             PenType.TEXTMARKER -> listOf(
                 RStroke(pts, s.size, if ((s.color ushr 24) == 0xFF) withAlpha(s.color, HIGHLIGHT_ALPHA) else s.color, RKind.MARKER),
             )
-            PenType.FUELLER -> pressureWidths(s, pts) { p, _ -> fuellerWidth(s.size, p) }
-            PenType.PINSEL -> pressureWidths(s, pts) { p, t -> pinselWidth(s.size, p, t) }
-            PenType.KALLIGRAFIE -> if (pts.size < 4) listOf(RStroke(pts, s.size, s.color, RKind.PEN))
-            else widthPieces(s, pts, calligraphyWidths(pts, s.size))
+            PenType.FUELLER, PenType.PINSEL, PenType.KALLIGRAFIE -> {
+                val w = widthProfile(s)
+                if (w == null || pts.size < 4) listOf(RStroke(pts, s.size, s.color, RKind.PEN)) else widthPieces(s, pts, w)
+            }
+        }
+    }
+
+    /**
+     * Breite je Punkt für Stifte mit fließender Breite (Füller, Pinsel, Kalligrafie), geglättet; sonst null.
+     * In der App wird daraus eine geschlossene Fläche gezeichnet, für Samsung Notes werden Stücke gebildet.
+     */
+    fun widthProfile(s: InkItem): FloatArray? {
+        val n = s.pointCount
+        if (n < 2) return null
+        val raw = when (s.pen) {
+            PenType.FUELLER -> s.pressures?.takeIf { it.size == n }?.let { pr -> FloatArray(n) { fuellerWidth(s.size, pr[it]) } }
+            PenType.PINSEL -> s.pressures?.takeIf { it.size == n }?.let { pr -> FloatArray(n) { pinselWidth(s.size, pr[it], it / (n - 1f)) } }
+            PenType.KALLIGRAFIE -> calligraphyWidths(s.points, s.size)
+            else -> null
+        } ?: return null
+        return smoothWidths(raw, 3)
+    }
+
+    fun smoothWidths(w: FloatArray, radius: Int): FloatArray {
+        if (w.size < 3) return w
+        return FloatArray(w.size) { i ->
+            var sum = 0f; var c = 0
+            for (k in max(0, i - radius)..min(w.size - 1, i + radius)) { sum += w[k]; c++ }
+            sum / c
         }
     }
 
@@ -153,12 +178,6 @@ object ItemRender {
         }
     }
 
-    private fun pressureWidths(s: InkItem, pts: FloatArray, widthAt: (Float, Float) -> Float): List<RStroke> {
-        val pr = s.pressures
-        val n = pts.size / 2
-        if (pr == null || pr.size != s.pointCount || n < 2) return listOf(RStroke(pts, s.size, s.color, RKind.PEN))
-        return widthPieces(s, pts, FloatArray(n) { widthAt(pr[it], it / (n - 1f)) })
-    }
 
     /**
      * Druckbreite: Samsungs Stift kennt keine Druckbreite. Der Strich wird daher in Stücke mit je eigener Breite
@@ -173,7 +192,8 @@ object ItemRender {
             var lo = min(w[a], w[b]); var hi = max(w[a], w[b])
             while (b + 1 < n) {
                 val l = min(lo, w[b + 1]); val h = max(hi, w[b + 1])
-                if (h > 1.12f * l && h - l > 0.3f) break
+                // Feinere Stufen als früher (7 % statt 12 %), damit der Strich auch in Samsung Notes glatt wirkt
+                if (h > 1.07f * l && h - l > 0.15f) break
                 lo = l; hi = h; b++
             }
             var sum = 0f
