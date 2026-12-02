@@ -17,15 +17,15 @@ Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben u
 | ![Leiste unten](../docs/screenshots/skizze_leiste_unten.png) | ![Farben](../docs/screenshots/skizze_farben.png) |
 | **Stift-Pop-up (Stifttaste beim Schweben)** | **Lineal** |
 | ![Stift-Pop-up](../docs/screenshots/skizze_stift_popup.png) | ![Lineal](../docs/screenshots/skizze_lineal.png) |
-| **Geodreieck** | |
-| ![Geodreieck](../docs/screenshots/skizze_geodreieck.png) | |
+| **Geodreieck** | **Objekte-Bibliothek** |
+| ![Geodreieck](../docs/screenshots/skizze_geodreieck.png) | ![Objekte](../docs/screenshots/skizze_objekte.png) |
 
 Skizzenblock ist eine **eigene App** mit eigenem Namen, Logo und eigenen Symbolen. Bedienung, Aufbau, Einstellungen
 und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzeichen werden nicht verwendet.
 
 ## Installation
 
-`apk/Skizzenblock-1.7.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.8.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -115,6 +115,18 @@ Einstellungen.
 Samsungs eigenes Menü auf der Stifttaste („Air Command“) gehört zum System. Öffnet sich das statt des
 Pop-ups, in den Galaxy-Einstellungen unter **Erweiterte Funktionen → S Pen → Air Command** „Mit Stifttaste
 öffnen“ ausschalten.
+
+## Objekte-Bibliothek
+
+Wie die „Elemente“ in GoodNotes: Häufig gebrauchte Zeichnungen (Atommodell, Koordinatensystem, Pfeil-Schema,
+Stempel …) einmal speichern und immer wieder einfügen – auch in anderen Skizzen.
+
+- **Speichern:** Mit der Auswahl etwas markieren → in der Aktionsleiste **„Als Objekt speichern“** → Name.
+  Oder im Objekte-Menü „+ Auswahl speichern“.
+- **Einfügen:** Symbol **Objekte** in der Leiste → Objekt antippen. Es erscheint in der Mitte der sichtbaren
+  Seite, ist gleich ausgewählt und lässt sich verschieben, drehen und in Breite und Höhe ziehen.
+- **Lange drücken** auf ein Objekt: umbenennen oder löschen. Zuletzt benutzte Objekte stehen vorn.
+- Eingefügte Objekte sind normale Striche und Formen und kommen ganz normal nach Samsung Notes.
 
 ## Lineal und Geodreieck
 

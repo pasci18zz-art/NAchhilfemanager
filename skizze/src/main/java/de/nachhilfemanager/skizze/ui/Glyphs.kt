@@ -382,3 +382,12 @@ fun DrawScope.setSquareGlyph(c: Color) {
     drawArc(c, 180f, 180f, false, Offset(8f, 15f), Size(8f, 8f), style = Stroke(1.3f))
     drawLine(c, Offset(12f, 19f), Offset(12f, 12f), strokeWidth = 1.2f)
 }
+
+/** Objekte-Bibliothek: Kreis, Quadrat und Dreieck übereinander (eigene Sammlung). */
+fun DrawScope.objectsGlyph(c: Color, accent: Color) {
+    val st = Stroke(SW, join = StrokeJoin.Round)
+    drawRoundRect(c, Offset(3f, 11f), Size(9.5f, 9.5f), CornerRadius(1.8f, 1.8f), style = st)
+    drawCircle(accent, 4.6f, Offset(16.5f, 7.5f))
+    drawCircle(c, 4.6f, Offset(16.5f, 7.5f), style = st)
+    drawPath(poly(14.5f, 21f, 18f, 14.5f, 21.5f, 21f), c, style = st)
+}

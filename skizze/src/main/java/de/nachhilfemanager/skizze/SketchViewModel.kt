@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import android.graphics.Bitmap
 import de.nachhilfemanager.skizze.export.TemplateImport
+import de.nachhilfemanager.skizze.model.ObjectLibrary
 import kotlin.math.roundToInt
 
 /** Gespeicherte Stift-Kombination (wie die Favoriten in Samsung Notes). */
@@ -504,6 +505,54 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         selectCustomTemplate(null)
     }
 
+    // --- Objekte-Bibliothek (wie die Elemente in GoodNotes) ---------------------------------
+
+    private val library = ObjectLibrary(File(app.filesDir, "objekte"))
+
+    var objects by mutableStateOf(library.list())
+        private set
+
+    var objectThumbs by mutableStateOf<Map<String, Bitmap>>(emptyMap())
+        private set
+
+    private fun loadObjectThumbs() {
+        viewModelScope.launch {
+            val list = objects
+            val thumbs = withContext(Dispatchers.IO) {
+                list.associate { o -> o.id to TemplateImport.load(library.thumbnailFile(o.id)) }
+            }
+            objectThumbs = thumbs.filterValues { it != null }.mapValues { it.value!! }
+        }
+    }
+
+    /** Ausgewähltes als Objekt speichern (mit Vorschaubild). */
+    fun saveObject(name: String, items: List<Item>) {
+        if (items.isEmpty()) return
+        val obj = library.save(name, items)
+        objects = library.list()
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.Default) { runCatching { NotesExport.renderItems(library.load(obj.id), maxSide = 360) }.getOrNull() }
+            if (bmp != null) {
+                withContext(Dispatchers.IO) { runCatching { library.thumbnailFile(obj.id).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } }
+                objectThumbs = objectThumbs + (obj.id to bmp)
+            }
+        }
+    }
+
+    /** Elemente eines Objekts zum Einfügen (rückt in der Liste nach vorne). */
+    fun takeObject(id: String): List<Item> {
+        val items = library.load(id)
+        if (items.isNotEmpty()) { library.touch(id); objects = library.list() }
+        return items
+    }
+
+    fun renameObject(id: String, name: String) { library.rename(id, name); objects = library.list() }
+
+    fun deleteObject(id: String) { library.delete(id); objects = library.list(); objectThumbs = objectThumbs - id }
+
+    /** Vorschlag für den Namen eines neuen Objekts. */
+    fun nextObjectName(): String = "Objekt ${objects.size + 1}"
+
     // --- Eigene Seitenvorlagen (Bild oder PDF, z. B. aus Samsung Notes als PDF geteilt) ------
 
     private val templateDir = File(app.filesDir, "vorlagen").apply { mkdirs() }
@@ -525,6 +574,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
+        loadObjectThumbs()
         viewModelScope.launch {
             val thumbs = withContext(Dispatchers.IO) { customTemplates.associateWith { TemplateImport.thumbnail(File(templateDir, it)) } }
             templateThumbs = thumbs.filterValues { it != null }.mapValues { it.value!! }

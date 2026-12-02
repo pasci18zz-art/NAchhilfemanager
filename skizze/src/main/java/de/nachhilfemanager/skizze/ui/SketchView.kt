@@ -384,6 +384,22 @@ class SketchView(context: Context) : View(context) {
     }
 
     /** Fügt Elemente (z. B. aus der Zwischenablage) leicht versetzt ein und wählt sie aus. */
+    /**
+     * Objekt aus der Bibliothek einfügen: in die Mitte des sichtbaren Seitenausschnitts, mit neuen IDs, gleich
+     * ausgewählt (zum Verschieben und Skalieren).
+     */
+    fun insertItems(items: List<Item>) {
+        if (items.isEmpty()) return
+        val b = ItemRender.bounds(items.flatMap { ItemRender.strokes(it) })
+        val cx = clampX(px(width / 2f)); val cy = clampY(py(height / 2f))
+        val move = Affine.translate(cx - (b[0] + b[2]) / 2f, cy - (b[1] + b[3]) / 2f)
+        val copies = items.map { it.transformed(move).withId(document.newId()) }
+        document.items.addAll(copies)
+        selected.clear(); copies.forEach { selected += it.id }
+        editShapeId = null
+        edited()
+    }
+
     fun paste(items: List<Item>) {
         if (items.isEmpty()) return
         val copies = items.map { it.transformed(Affine.translate(18f, 18f)).withId(document.newId()) }

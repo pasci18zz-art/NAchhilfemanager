@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CopyAll
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.East
 import androidx.compose.material.icons.rounded.FlipToBack
@@ -144,7 +145,7 @@ interface SketchActions {
 enum class ExportDialog { NONE, NOTES_HINT, NOTES_FALLBACK }
 
 /** Was in einem Werkzeug-Pop-up angezeigt wird. */
-private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER }
+private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER, LIBRARY }
 
 @Composable
 fun SketchScreen(
@@ -173,6 +174,9 @@ fun SketchScreen(
         }
     }
     var presetIndex by remember { mutableStateOf(0) }
+    // Objekte-Bibliothek: Auswahl, die gespeichert werden soll / Objekt, das umbenannt wird
+    var saveObjectFor by remember { mutableStateOf<List<de.nachhilfemanager.skizze.model.Item>?>(null) }
+    var editObject by remember { mutableStateOf<de.nachhilfemanager.skizze.model.SavedObject?>(null) }
     // Stift-Pop-up: Position der Stiftspitze (px im Wurzel-Layout) oder null
     var penPopupAt by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var lastPenPopupAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
@@ -203,6 +207,15 @@ fun SketchScreen(
     }
 
     fun startPick() { openPanel = null; vm.startColorPick() }
+
+    /** Objekt einfügen: Auswahlwerkzeug an, Objekt in die Mitte, ausgewählt zum Verschieben/Skalieren. */
+    fun insertObject(id: String) {
+        openPanel = null
+        val items = vm.takeObject(id)
+        if (items.isEmpty()) return
+        if (vm.config.tool != Tool.SELECT) vm.selectTool(Tool.SELECT)
+        view?.let { v -> v.post { v.insertItems(items) } }
+    }
 
     fun removeLastPage() {
         openPanel = null
@@ -235,6 +248,7 @@ fun SketchScreen(
                 onEditSlot = { i -> slotIndex = i; openPanel = if (openPanel == Panel.COLORS && slotIndex == i) null else Panel.COLORS },
                 onColorMenu = { slotIndex = null; openPanel = if (openPanel == Panel.COLORS && slotIndex == null) null else Panel.COLORS },
                 onRuler = { openPanel = if (openPanel == Panel.RULER) null else Panel.RULER },
+                onLibrary = { openPanel = if (openPanel == Panel.LIBRARY) null else Panel.LIBRARY },
                 onExitFullscreen = { fullscreen = false },
                 modifier = m,
             )
@@ -319,7 +333,7 @@ fun SketchScreen(
                 )
 
                 vm.selection?.let { sel ->
-                    SelectionBar(sel, vm, view, onStraighten = ::startCleanup)
+                    SelectionBar(sel, vm, view, onStraighten = ::startCleanup, onSaveObject = { saveObjectFor = view?.selectedItems().orEmpty() })
                 }
 
                 if (vm.config.padActive) {
@@ -381,6 +395,7 @@ fun SketchScreen(
                 Panel.PRESET -> 320.dp
                 Panel.COLORS -> 392.dp
                 Panel.RULER -> 340.dp
+                Panel.LIBRARY -> 420.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
@@ -423,6 +438,13 @@ fun SketchScreen(
                             Panel.PRESET -> PresetPanel(vm, presetIndex)
                             Panel.COLORS -> ColorsPanel(vm, slotIndex, onPick = ::startPick)
                             Panel.RULER -> RulerPanel(vm) { openPanel = null }
+                            Panel.LIBRARY -> LibraryPanel(
+                                vm,
+                                hasSelection = vm.selection != null,
+                                onSaveSelection = { openPanel = null; saveObjectFor = view?.selectedItems().orEmpty() },
+                                onInsert = { id -> insertObject(id) },
+                                onEdit = { o -> editObject = o },
+                            )
                             Panel.PAGE -> PagePanel(
                                 vm,
                                 onFormat = { f -> openPanel = null; if (vm.itemsOutside(f) > 0) pendingFormat = f else vm.setFormat(f) },
@@ -473,6 +495,25 @@ fun SketchScreen(
             text = { Text("Alle Striche, Formen und Texte dieser Seite werden entfernt. Mit „Rückgängig“ holst du sie zurück.") },
             confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Abbrechen") } },
+        )
+    }
+
+    saveObjectFor?.let { items ->
+        if (items.isEmpty()) { saveObjectFor = null } else ObjectNameDialog(
+            title = "Als Objekt speichern",
+            initial = vm.nextObjectName(),
+            onSave = { name -> vm.saveObject(name, items); uiScope.launch { snackbar.showSnackbar("„$name“ liegt jetzt unter Objekte") } },
+            onDelete = null,
+            onDismiss = { saveObjectFor = null },
+        )
+    }
+    editObject?.let { o ->
+        ObjectNameDialog(
+            title = "Objekt bearbeiten",
+            initial = o.name,
+            onSave = { name -> vm.renameObject(o.id, name) },
+            onDelete = { vm.deleteObject(o.id) },
+            onDismiss = { editObject = null },
         )
     }
 
@@ -698,6 +739,7 @@ private fun ToolRow(
     onEditSlot: (Int) -> Unit,
     onColorMenu: () -> Unit,
     onRuler: () -> Unit,
+    onLibrary: () -> Unit,
     onExitFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -796,6 +838,9 @@ private fun ToolRow(
             // Zusatzwerkzeuge (Samsung-Notes-Stil)
             BarIcon("Schrift-Assistent", active = openPanel == Panel.ASSIST, modifier = anchorMod(Panel.ASSIST), onClick = onAssist) {
                 assistGlyph(Color(0xFFD7F1F3), Color(0xFF1C9AA6))
+            }
+            BarIcon("Objekte", active = openPanel == Panel.LIBRARY, modifier = anchorMod(Panel.LIBRARY).testTag("objekte"), onClick = onLibrary) {
+                objectsGlyph(ic, Color(0xFFFFC94D))
             }
             BarIcon(
                 "Lineal", active = c.ruler != RulerKind.NONE || openPanel == Panel.RULER, modifier = anchorMod(Panel.RULER),
@@ -910,7 +955,7 @@ private fun ThicknessLine(index: Int, selected: Boolean, onClick: () -> Unit, on
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onStraighten: () -> Unit) {
+private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchView?, onStraighten: () -> Unit, onSaveObject: () -> Unit) {
     val density = LocalDensity.current
     var expanded by remember { mutableStateOf<String?>(null) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
@@ -938,6 +983,7 @@ private fun SelectionBar(sel: SelectionInfo, vm: SketchViewModel, view: SketchVi
                     BarAction(Icons.Rounded.ContentCopy, "Kopieren") { view?.let { vm.copyToClipboard(it.selectedItems()) } }
                     BarAction(Icons.Rounded.ContentCut, "Ausschneiden") { view?.let { vm.copyToClipboard(it.selectedItems()); it.deleteSelection() } }
                     BarAction(Icons.Rounded.CopyAll, "Duplizieren") { view?.duplicateSelection() }
+                    BarAction(Icons.Rounded.BookmarkAdd, "Als Objekt speichern") { onSaveObject() }
                     BarAction(Icons.Rounded.Delete, "Löschen") { view?.deleteSelection() }
                     BarAction(Icons.Rounded.Palette, "Stil ändern", active = expanded == "stil") { expanded = if (expanded == "stil") null else "stil" }
                     if (sel.canFill) BarAction(Icons.Rounded.FormatColorFill, "Füllung", active = expanded == "fuellung") {

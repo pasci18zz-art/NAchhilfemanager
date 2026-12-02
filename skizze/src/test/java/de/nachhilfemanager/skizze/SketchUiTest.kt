@@ -840,6 +840,40 @@ class SketchUiTest {
         }
     }
 
+    @Test
+    fun objectLibrarySavesAndInsertsAgain() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            scenario.step { pen(view, circle(300f, 300f, 60f)) }
+            scenario.step { pen(view, wobblyLine(240f, 400f, 360f, 405f)) }
+            scenario.step { vm.selectTool(Tool.SELECT) }
+            scenario.step { view.selectAll() }
+            compose.onNodeWithContentDescription("Als Objekt speichern").performScrollTo().performClick(); settle(4)
+            compose.onNodeWithText("Speichern").performClick(); settle(6)
+            assertEquals(1, vm.objects.size)
+            assertEquals("Objekt 1", vm.objects.single().name)
+            // Seite leeren, Objekt aus der Leiste wieder einfügen
+            scenario.step { vm.clear() }
+            assertEquals(0, vm.document.items.size)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)); settle(4)
+            compose.onNodeWithTag("objekte").performClick(); settle(6)
+            compose.onNodeWithTag("menue_objekte").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/32_objekte.png")
+            compose.onNodeWithContentDescription("Objekt Objekt 1").performClick(); settle(6)
+            assertEquals(2, vm.document.items.size)
+            assertEquals(2, vm.selection?.count)
+            // In die Mitte des sichtbaren Ausschnitts eingefügt
+            val b = de.nachhilfemanager.skizze.model.ItemRender.bounds(vm.document.items.flatMap { de.nachhilfemanager.skizze.model.ItemRender.strokes(it) })
+            assertTrue("eingefügt auf der Seite", b[0] >= 0f && b[2] <= 720f)
+            compose.onRoot().captureRoboImage("build/screens/33_objekt_eingefuegt.png")
+            // Umbenennen und löschen
+            scenario.step { vm.renameObject(vm.objects.single().id, "Atom") }
+            assertEquals("Atom", vm.objects.single().name)
+            scenario.step { vm.deleteObject(vm.objects.single().id) }
+            assertEquals(0, vm.objects.size)
+        }
+    }
+
     /** Zwei Testnotizen für das Tablet: normale Striche und mit „Samsung-Form“-Markierung (experimentell). */
     @Test
     fun writeSampleNotes() {
