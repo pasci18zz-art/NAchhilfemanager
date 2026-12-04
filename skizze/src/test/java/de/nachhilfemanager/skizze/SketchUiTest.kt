@@ -24,6 +24,7 @@ import de.nachhilfemanager.skizze.model.PenType
 import de.nachhilfemanager.skizze.model.ShapeItem
 import de.nachhilfemanager.skizze.model.ShapeKind
 import de.nachhilfemanager.skizze.ui.EraserMode
+import de.nachhilfemanager.skizze.ui.COVER_COLORS
 import de.nachhilfemanager.skizze.ui.ShapeTool
 import de.nachhilfemanager.skizze.ui.SketchView
 import de.nachhilfemanager.skizze.ui.Tool
@@ -76,17 +77,20 @@ class SketchUiTest {
     /** Die Application, die die Activity tatsächlich benutzt (Robolectric kann hier eine ältere liefern). */
     private var appUsed: android.content.Context? = null
 
+    /** Ordner mit gespeicherten Notizen, Objekten und Vorlagen – zwischen Tests leeren. */
+    private val WIPE_DIRS = setOf("notizen", "objekte", "vorlagen")
+
     private fun wipe() {
         appUsed?.let { a ->
             a.getSharedPreferences("einstellungen", android.content.Context.MODE_PRIVATE).edit().clear().commit()
-            a.filesDir.listFiles()?.filter { it.name.startsWith("aktuelle_skizze") }?.forEach { it.delete() }
+            a.filesDir.listFiles()?.filter { it.name.startsWith("aktuelle_skizze") || it.name in WIPE_DIRS }?.forEach { it.deleteRecursively() }
         }
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         // Robolectric gibt der Activity in späteren Tests teils den Datenordner des ersten Tests –
         // daher in allen Robolectric-Ordnern dieser Testklasse aufräumen.
         val dirs = File(System.getProperty("java.io.tmpdir")!!).listFiles { f -> f.name.startsWith("robolectric-SketchUiTest") }.orEmpty()
             .flatMap { it.walkTopDown().filter { f -> f.isDirectory && f.name == "files" }.toList() } + ctx.filesDir
-        dirs.forEach { d -> d.listFiles()?.filter { it.name.startsWith("aktuelle_skizze") }?.forEach { it.delete() } }
+        dirs.forEach { d -> d.listFiles()?.filter { it.name.startsWith("aktuelle_skizze") || it.name in WIPE_DIRS }?.forEach { it.deleteRecursively() } }
         ctx.getSharedPreferences("einstellungen", android.content.Context.MODE_PRIVATE).edit().clear().commit()
     }
 
@@ -182,6 +186,7 @@ class SketchUiTest {
             vm.selectBackground(de.nachhilfemanager.skizze.model.PageBackground.GRID)
             vm.setRuler(de.nachhilfemanager.skizze.ui.RulerKind.NONE)
             if (vm.showPageBar) vm.togglePageBar()
+            vm.closeLibrary()
             vm.clearPageSelection()
             vm.selectTool(Tool.PEN)
         }
@@ -999,6 +1004,48 @@ class SketchUiTest {
             assertEquals(de.nachhilfemanager.skizze.model.PageBackground.LINES, back.templateOf(0).background)
             assertEquals(de.nachhilfemanager.skizze.model.PageBackground.GRID, back.templateOf(1).background)
             scenario.step { vm.togglePageBar() }
+        }
+    }
+
+    @Test
+    fun notesFoldersCoversAndSwitching() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            // In der ersten Notiz schreiben
+            scenario.step { pen(view, wobblyLine(100f, 200f, 400f, 210f)) }
+            val first = vm.currentNoteId
+            // Zur Startseite, Ordner anlegen, neue Notiz darin
+            compose.onNodeWithTag("zurNotizliste").performClick(); settle(6)
+            compose.onNodeWithTag("startseite").assertExists()
+            val chemie = vm.createFolder("Chemie", COVER_COLORS[1])
+            scenario.step { vm.selectLibraryFolder(chemie.id) }
+            compose.onNodeWithContentDescription("Neue Notiz").performClick(); settle(6)
+            val second = vm.currentNoteId
+            assertTrue(second != first)
+            assertEquals(chemie.id, vm.currentNote?.folderId)
+            assertEquals(0, vm.document.items.size)
+            scenario.step { pen(view, circle(300f, 400f, 50f)) }
+            scenario.step { vm.renameNote(second, "Redoxreaktionen"); vm.setCover(second, COVER_COLORS[1], 1) }
+            // Zurück zur ersten Notiz: ihr Inhalt ist wieder da
+            scenario.step { vm.openLibrary(); vm.selectLibraryFolder(null) }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); settle(6)
+            compose.onRoot().captureRoboImage("build/screens/38_startseite.png")
+            compose.onNodeWithContentDescription("Notiz Redoxreaktionen").assertExists()
+            scenario.step { vm.openNote(first) }
+            assertEquals(1, vm.document.items.size)
+            assertTrue(vm.document.items.single() is InkItem)
+            // und wieder zur zweiten
+            scenario.step { vm.openNote(second) }
+            assertEquals(1, vm.document.items.size)
+            assertEquals("Redoxreaktionen", vm.currentNote?.title)
+            // Ordner löschen: Notiz bleibt (ohne Ordner)
+            scenario.step { vm.deleteFolder(chemie.id) }
+            assertEquals(null, vm.currentNote?.folderId)
+            // Notiz löschen
+            scenario.step { vm.deleteNote(second) }
+            assertEquals(first, vm.currentNoteId)
+            assertEquals(1, vm.notes.size)
+            scenario.step { vm.closeLibrary() }
         }
     }
 

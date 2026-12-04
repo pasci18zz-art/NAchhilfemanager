@@ -4,8 +4,10 @@ Zeichen- und Schreib-App für das **Galaxy Tab mit S Pen**, aufgebaut wie **Sams
 schreibst oder zeichnest, wird als **echte Stiftstriche** an Samsung Notes übergeben, nicht als Bild.
 Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben und radieren.
 
-| Werkzeugleiste wie Samsung Notes | Stift-Menü |
+| **Startseite: Notizen, Ordner, Cover** | |
 |---|---|
+| ![Startseite](../docs/screenshots/skizze_startseite.png) | |
+| **Werkzeugleiste wie Samsung Notes** | **Stift-Menü** |
 | ![Leiste](../docs/screenshots/skizze_tablet.png) | ![Stift](../docs/screenshots/skizze_stift.png) |
 | **Formen, Pfeile, Koordinatensystem, bearbeitbarer Graph** | **Auswahl: Breite und Höhe einzeln ändern** |
 | ![Formen](../docs/screenshots/skizze_formen.png) | ![Auswahl](../docs/screenshots/skizze_auswahl.png) |
@@ -27,9 +29,23 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.11.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.12.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
+
+## Notizen und Ordner
+
+Wie in Samsung Notes startet die App mit der **Übersicht aller Notizen**:
+
+- Links die **Ordner** (Alle Notizen, eigene Ordner mit Farbe, „Neuer Ordner“; lange drücken = umbenennen,
+  Farbe ändern, löschen – die Notizen bleiben dabei erhalten).
+- Rechts die Notizen als Karten: mit **Cover** (Farbe + Symbol wie Heft, Chemie, Atom, Mathe, Globus, Musik,
+  Sprache, Idee, Herz, Stern) oder mit der Vorschau der ersten Seite.
+- **+** unten rechts legt eine neue Notiz im gewählten Ordner an.
+- Lange drücken auf eine Karte: Umbenennen, Cover, In Ordner verschieben, Löschen.
+- Im Editor führt der Pfeil oben links (oder die Zurück-Taste) zur Übersicht; den Notiznamen oben antippen
+  benennt die Notiz um. Der Name wird auch der Titel in Samsung Notes.
+- Die bisherige Skizze wird beim ersten Start als „Meine Skizze“ übernommen.
 
 ## Aufbau
 

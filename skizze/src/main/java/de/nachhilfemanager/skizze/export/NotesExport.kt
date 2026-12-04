@@ -109,9 +109,12 @@ object NotesExport {
      * Schreibt die Notiz in den App-Cache (für Samsung Notes/Teilen) und zusätzlich nach
      * „Download/Skizzenblock“, damit sie auch über „Eigene Dateien“ geöffnet werden kann.
      */
-    fun export(context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE, templates: Boolean = false): Exported {
+    fun export(
+        context: Context, doc: SketchDocument, markShapes: Boolean = false, pageColor: Int = WHITE, templates: Boolean = false,
+        noteTitle: String? = null,
+    ): Exported {
         val now = Date()
-        val title = title(now)
+        val title = noteTitle?.takeIf { it.isNotBlank() } ?: title(now)
         val name = fileStem(now) + ".sdocx"
         val bytes = buildSdocx(doc, title, markShapes, pageColor, templates)
         val dir = File(context.cacheDir, "export").apply { mkdirs() }

@@ -317,6 +317,16 @@ class SketchDocument(
 
     fun newId(): Long = nextId++
 
+    /** Inhalt einer anderen Skizze übernehmen (Notiz wechseln, ohne das Objekt auszutauschen). */
+    fun replaceWith(o: SketchDocument) {
+        format = o.format
+        items.clear(); items.addAll(o.items)
+        pageCount = o.pageCount
+        pageStyle = o.pageStyle
+        templates.clear(); templates.addAll(o.templates)
+        nextId = (items.maxOfOrNull { it.id } ?: 0L) + 1L
+    }
+
     /** Nach dem Wiederherstellen eines Stands: IDs dürfen nicht doppelt vergeben werden. */
     fun ensureIdsAbove(max: Long) { if (nextId <= max) nextId = max + 1 }
 

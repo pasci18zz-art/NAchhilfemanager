@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CopyAll
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Delete
@@ -201,6 +202,8 @@ fun SketchScreen(
     var cleanup by remember { mutableStateOf<List<InkItem>?>(null) }
     var lastFormat by remember { mutableStateOf(vm.format) }
     val seenVersion = remember { intArrayOf(-1) }
+    val seenOpen = remember { intArrayOf(vm.openCounter) }
+    var renameCurrent by remember { mutableStateOf(false) }
 
     FullscreenEffect(fullscreen)
 
@@ -308,6 +311,8 @@ fun SketchScreen(
                         onFullscreen = { fullscreen = true; openPanel = null },
                         onHelp = { showHelp = true },
                         onSettings = { openPanel = null; showSettings = true },
+                        onLibrary = { openPanel = null; vm.openLibrary() },
+                        onRename = { renameCurrent = true },
                     )
                     if (!vm.config.readMode && !barsAtBottom) toolRow(Modifier)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
@@ -376,6 +381,12 @@ fun SketchScreen(
                         v.pageColor = vm.pageColor
                         v.templateBitmaps = vm.templateBitmaps
                         v.darkSurroundings = dark
+                        if (vm.openCounter != seenOpen[0]) {
+                            // Andere Notiz geöffnet: Ansicht, Auswahl und Zwischenspeicher neu
+                            seenOpen[0] = vm.openCounter
+                            v.document = vm.document
+                            lastFormat = vm.format
+                        }
                         val version = vm.version
                         if (version != seenVersion[0]) {
                             seenVersion[0] = version
@@ -544,6 +555,17 @@ fun SketchScreen(
             )
         }
 
+        // --- Startseite mit allen Notizen (wie Samsung Notes) ---
+        AnimatedVisibility(
+            visible = vm.showLibrary,
+            enter = fadeIn(tween(ONE_UI_SHORT)) + scaleIn(tween(ONE_UI_MEDIUM, easing = OneUiEasing), initialScale = 0.96f),
+            exit = fadeOut(tween(ONE_UI_SHORT)) + scaleOut(tween(ONE_UI_MEDIUM, easing = OneUiEasing), targetScale = 1.04f),
+        ) {
+            NotesHome(vm)
+        }
+        // Zurück-Taste im Editor führt zur Notizübersicht
+        androidx.activity.compose.BackHandler(enabled = !vm.showLibrary && !showSettings) { openPanel = null; vm.openLibrary() }
+
         // --- Einstellungen (One UI: neue Seite schiebt sich von rechts herein) ---
         AnimatedVisibility(
             visible = showSettings,
@@ -563,6 +585,10 @@ fun SketchScreen(
             confirmButton = { TextButton(onClick = { vm.clear(); confirmClear = false }) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Abbrechen") } },
         )
+    }
+
+    if (renameCurrent) {
+        NameDialog("Notiz umbenennen", vm.currentNote?.title ?: "", onSave = { vm.renameNote(vm.currentNoteId, it) }, onDismiss = { renameCurrent = false })
     }
 
     editSticky?.let { n ->
@@ -684,20 +710,30 @@ private fun TopBar(
     onFullscreen: () -> Unit,
     onHelp: () -> Unit,
     onSettings: () -> Unit,
+    onLibrary: () -> Unit,
+    onRename: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val ic = MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier.fillMaxWidth().height(60.dp).padding(start = 18.dp, end = 10.dp),
+        Modifier.fillMaxWidth().height(60.dp).padding(start = 6.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Zurück zur Startseite (alle Notizen)
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onLibrary)
+                .semantics { contentDescription = "Alle Notizen" }.testTag("zurNotizliste"),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null) }
         // Eigenes Logo: zeigt, dass dies „Skizzenblock“ ist und nicht Samsung Notes
-        AppLogo(30.dp, Modifier.semantics { contentDescription = "Skizzenblock-Logo" })
+        AppLogo(28.dp, Modifier.semantics { contentDescription = "Skizzenblock-Logo" })
         Spacer(Modifier.width(12.dp))
         Text(
-            "Skizzenblock",
-            fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f), maxLines = 1,
+            vm.currentNote?.title ?: "Skizzenblock",
+            fontSize = 21.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClick = onRename).padding(horizontal = 4.dp, vertical = 2.dp)
+                .semantics { contentDescription = "Notiz umbenennen" },
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         BarIcon("Lesemodus", active = vm.config.readMode, onClick = vm::toggleReadMode) { bookGlyph(ic) }
         BarIcon("Seitenleiste", active = vm.showPageBar, modifier = Modifier.onGloballyPositioned { onPageAnchor(it.positionInRoot().x + it.size.width / 2f) }, onClick = onPage) { pageGlyph(ic) }

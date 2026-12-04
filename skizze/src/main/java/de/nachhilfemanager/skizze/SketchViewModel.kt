@@ -35,6 +35,9 @@ import java.io.File
 import android.graphics.Bitmap
 import de.nachhilfemanager.skizze.export.TemplateImport
 import de.nachhilfemanager.skizze.model.ObjectLibrary
+import de.nachhilfemanager.skizze.model.NoteStore
+import de.nachhilfemanager.skizze.model.NoteInfo
+import de.nachhilfemanager.skizze.model.FolderInfo
 import kotlin.math.roundToInt
 
 /** Gespeicherte Stift-Kombination (wie die Favoriten in Samsung Notes). */
@@ -44,9 +47,52 @@ data class PenFavorite(val pen: PenType, val color: Int, val size: Float)
 class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("einstellungen", Context.MODE_PRIVATE)
-    private val file = AtomicFile(File(app.filesDir, "aktuelle_skizze.bin"))
+    /** Notizen und Ordner (Startseite wie in Samsung Notes). */
+    private val store = NoteStore(File(app.filesDir, "notizen"))
+
+    /** Geöffnete Notiz. */
+    var currentNoteId by mutableStateOf(initNoteId(app))
+        private set
+    private var file = AtomicFile(store.file(currentNoteId))
 
     val document: SketchDocument = load()
+
+    var notes by mutableStateOf(store.notes())
+        private set
+    var folders by mutableStateOf(store.folders())
+        private set
+
+    /** Startseite (Notizen-Übersicht) sichtbar – beim Öffnen der App wie in Samsung Notes. */
+    var showLibrary by mutableStateOf(true)
+        private set
+
+    /** Gewählter Ordner der Startseite (null = alle Notizen). */
+    var libraryFolder by mutableStateOf<String?>(null)
+        private set
+
+    /** Steigt, wenn eine andere Notiz geöffnet wurde (die Zeichenfläche setzt dann Ansicht und Auswahl zurück). */
+    var openCounter by mutableIntStateOf(0)
+        private set
+
+    /** Vorschaubilder der ersten Seite je Notiz. */
+    var noteThumbs by mutableStateOf<Map<String, Bitmap>>(emptyMap())
+        private set
+
+    val currentNote: NoteInfo? get() = notes.firstOrNull { it.id == currentNoteId }
+
+    /** Erste Notiz bestimmen; beim ersten Start mit Notizen wird die bisherige Skizze übernommen. */
+    private fun initNoteId(app: Application): String {
+        val list = store.notes()
+        prefs.getString("aktuelleNotiz", null)?.let { id -> if (list.any { it.id == id }) return id }
+        if (list.isNotEmpty()) return list.first().id
+        val old = File(app.filesDir, "aktuelle_skizze.bin")
+        val doc = runCatching { AtomicFile(old).openRead().use { SketchDocument.readFrom(it) } }.getOrNull()
+        val n = store.create(if (doc != null && !doc.isEmpty) "Meine Skizze" else "Notiz 1", null, doc ?: SketchDocument(
+            pageStyle = PageStyle.entries.getOrElse(prefs.getInt("seitenstil", 0)) { PageStyle.PAGES },
+        ))
+        prefs.edit().putString("aktuelleNotiz", n.id).apply()
+        return n.id
+    }
 
     /** Steigt bei jeder Änderung am Dokument – die Zeichenfläche zeichnet dann neu. */
     var version by mutableIntStateOf(0)
@@ -143,6 +189,117 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { file.openRead().use { SketchDocument.readFrom(it) } }.getOrElse {
             SketchDocument(pageStyle = PageStyle.entries.getOrElse(prefs.getInt("seitenstil", 0)) { PageStyle.PAGES })
         }
+
+    // -----------------------------------------------------------------------------------------
+    // Notizen und Ordner
+    // -----------------------------------------------------------------------------------------
+
+    fun openLibrary() {
+        writeCurrentNow()
+        refreshNoteThumb(currentNoteId)
+        showLibrary = true
+    }
+
+    fun closeLibrary() { showLibrary = false }
+
+    fun selectLibraryFolder(id: String?) { libraryFolder = id }
+
+    /** Andere Notiz öffnen: aktuelle sofort sichern, neue laden, Rückgängig-Verlauf neu beginnen. */
+    fun openNote(id: String) {
+        if (id != currentNoteId) {
+            writeCurrentNow()
+            refreshNoteThumb(currentNoteId)
+            val doc = runCatching { store.file(id).inputStream().use { SketchDocument.readFrom(it) } }.getOrElse { SketchDocument() }
+            saveJob?.cancel()
+            currentNoteId = id
+            file = AtomicFile(store.file(id))
+            prefs.edit().putString("aktuelleNotiz", id).apply()
+            document.replaceWith(doc)
+            document.normalizeTemplates(defaultTemplate())
+            undoStack.clear(); redoStack.clear()
+            committed = snapshot()
+            selectedPages = emptySet()
+            openCounter++
+            changed()
+        }
+        showLibrary = false
+    }
+
+    /** Neue Notiz im gewählten Ordner, gleich geöffnet. */
+    fun newNote(folderId: String? = libraryFolder) {
+        val doc = SketchDocument(
+            pageStyle = PageStyle.entries.getOrElse(prefs.getInt("seitenstil", 0)) { PageStyle.PAGES },
+            templates = mutableListOf(defaultTemplate()),
+        )
+        val n = store.create("Notiz ${notes.size + 1}", folderId, doc)
+        notes = store.notes()
+        openNote(n.id)
+    }
+
+    fun renameNote(id: String, title: String) { store.update(id) { it.copy(title = title.trim().ifEmpty { it.title }) }; notes = store.notes() }
+
+    fun setCover(id: String, color: Int, icon: Int) { store.update(id) { it.copy(coverColor = color, coverIcon = icon) }; notes = store.notes() }
+
+    fun moveNote(id: String, folderId: String?) { store.update(id) { it.copy(folderId = folderId) }; notes = store.notes() }
+
+    fun deleteNote(id: String) {
+        if (id == currentNoteId) {
+            val other = notes.firstOrNull { it.id != id }
+            if (other != null) openNote(other.id) else newNote(null)
+            showLibrary = true
+        }
+        store.delete(id)
+        notes = store.notes()
+        noteThumbs = noteThumbs - id
+    }
+
+    fun createFolder(name: String, color: Int): FolderInfo { val f = store.createFolder(name, color); folders = store.folders(); return f }
+    fun renameFolder(id: String, name: String) { store.updateFolder(id) { it.copy(name = name.trim().ifEmpty { it.name }) }; folders = store.folders() }
+    fun recolorFolder(id: String, color: Int) { store.updateFolder(id) { it.copy(color = color) }; folders = store.folders() }
+    fun deleteFolder(id: String) {
+        store.deleteFolder(id)
+        if (libraryFolder == id) libraryFolder = null
+        folders = store.folders(); notes = store.notes()
+    }
+
+    /** Aktuelle Notiz sofort schreiben (beim Wechseln, synchron, damit nichts verloren geht). */
+    private fun writeCurrentNow() {
+        saveJob?.cancel()
+        val out = file.startWrite()
+        try { document.writeTo(out); file.finishWrite(out) } catch (t: Throwable) { file.failWrite(out) }
+        store.touch(currentNoteId)
+        notes = store.notes()
+    }
+
+    private fun refreshNoteThumb(id: String) {
+        val copy = if (id == currentNoteId) exportCopy() else return
+        viewModelScope.launch {
+            val bmp = withContext(Dispatchers.Default) {
+                val w = copy.format.width.toFloat(); val h = copy.format.height.toFloat()
+                runCatching { NotesExport.renderItems(copy.itemsOnPage(0), floatArrayOf(0f, 0f, w, h), maxSide = 480, transparent = true) }.getOrNull()
+            }
+            if (bmp != null) {
+                withContext(Dispatchers.IO) { runCatching { store.thumbnail(id).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } }
+                noteThumbs = noteThumbs + (id to bmp)
+            } else {
+                store.thumbnail(id).delete()
+                noteThumbs = noteThumbs - id
+            }
+        }
+    }
+
+    private fun loadNoteThumbs() {
+        viewModelScope.launch {
+            val ids = notes.map { it.id }
+            val map = withContext(Dispatchers.IO) { ids.associateWith { id -> store.thumbnail(id).takeIf { it.exists() }?.let { TemplateImport.load(it) } } }
+            noteThumbs = map.filterValues { it != null }.mapValues { it.value!! }
+        }
+    }
+
+    /** Vorlage der ersten Seite einer Notiz (für die Karte auf der Startseite). */
+    fun firstTemplateOf(id: String): PageTemplate =
+        if (id == currentNoteId) document.templateOf(0)
+        else runCatching { store.file(id).inputStream().use { SketchDocument.readFrom(it).templateOf(0) } }.getOrDefault(defaultTemplate())
 
     // -----------------------------------------------------------------------------------------
     // Bearbeiten
@@ -681,6 +838,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadObjectThumbs()
+        loadNoteThumbs()
         viewModelScope.launch {
             val thumbs = withContext(Dispatchers.IO) { customTemplates.associateWith { TemplateImport.thumbnail(File(templateDir, it)) } }
             templateThumbs = thumbs.filterValues { it != null }.mapValues { it.value!! }
@@ -804,15 +962,20 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun saveNow() {
         val copy = exportCopy()
+        val target = file
+        val id = currentNoteId
         withContext(Dispatchers.IO) {
-            val out = file.startWrite()
+            val out = target.startWrite()
             try {
                 copy.writeTo(out)
-                file.finishWrite(out)
+                target.finishWrite(out)
             } catch (t: Throwable) {
-                file.failWrite(out)
+                target.failWrite(out)
             }
+            store.touch(id)
         }
+        notes = store.notes()
+        refreshNoteThumb(id)
     }
 
     /** Kopie des aktuellen Stands (Export/Speichern laufen im Hintergrund). */
@@ -824,7 +987,8 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         val mark = markShapes
         val paper = pageColor
         val templates = exportTemplate
-        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, templates) }
+        val title = currentNote?.title
+        return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, templates, title) }
     }
 
     companion object {
