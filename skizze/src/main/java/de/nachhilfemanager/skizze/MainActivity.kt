@@ -30,17 +30,21 @@ class MainActivity : ComponentActivity() {
 
     private val vm: SketchViewModel by viewModels()
 
-    /** Von außen übergebene Datei, die noch importiert werden muss. */
-    private var pendingImport by mutableStateOf<Uri?>(null)
-
+    /** Datei aus „Öffnen mit“ bzw. „Teilen“ als neue Notiz übernehmen (auch wenn die App schon läuft). */
     private fun takeImport(intent: Intent?) {
-        val uri = when (intent?.action) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+        val uri = when (action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            else -> null
-        } ?: return
-        intent?.action = null // nach Drehen/Neuaufbau nicht erneut importieren
-        pendingImport = uri
+            else -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.firstOrNull()
+        } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        intent.action = null // nach Drehen/Neuaufbau nicht erneut importieren
+        if (uri == null) {
+            vm.importNotice = SketchViewModel.ImportNotice(false, "Es ist keine Datei angekommen. Bitte in Samsung Notes „Teilen“ → „Samsung Notes-Datei“ wählen.")
+            return
+        }
+        vm.requestImport(uri)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -129,13 +133,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                }
-
-                // Datei aus „Öffnen mit“/„Teilen“ (auch wenn die App schon läuft) als neue Notiz übernehmen
-                androidx.compose.runtime.LaunchedEffect(pendingImport) {
-                    val uri = pendingImport ?: return@LaunchedEffect
-                    pendingImport = null
-                    snackbar.showSnackbar(vm.importSdocx(uri))
                 }
 
                 SketchScreen(

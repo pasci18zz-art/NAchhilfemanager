@@ -29,7 +29,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.14.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.14.1.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -273,6 +273,10 @@ Samsung-Notes-Dateien (`.sdocx`) lassen sich hier öffnen und weiterbearbeiten:
 - In Samsung Notes die Notiz **teilen** → „Samsung Notes-Datei“ → **Skizzenblock** wählen, oder
 - eine `.sdocx` in „Eigene Dateien“ mit **„Öffnen mit“ → Skizzenblock** öffnen, oder
 - auf der Startseite **„Samsung-Notes-Datei öffnen“** antippen und die Datei wählen.
+
+Samsung Notes speichert Notizen nicht als Dateien, darum erscheinen sie in der Dateiauswahl erst, nachdem
+man sie über „Teilen“ oder „Speichern“ als Samsung-Notes-Datei abgelegt hat. Während des Öffnens erscheint
+„Samsung-Notes-Datei wird geöffnet …“; klappt es nicht, sagt ein Dialog, woran es lag.
 
 Daraus wird eine neue Notiz (Name = Dateiname). Jede Samsung-Seite wird eine Seite, die Seitenbreite wird
 auf die App umgerechnet. Übernommen werden die **handschriftlichen Striche**: Stift → Kugelschreiber,

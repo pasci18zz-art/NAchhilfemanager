@@ -187,7 +187,12 @@ fun SketchScreen(
     }
     // Samsung-Notes-Datei (.sdocx) als neue Notiz öffnen
     val pickSdocx = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) uiScope.launch { snackbar.showSnackbar(vm.importSdocx(uri)) }
+        if (uri != null) vm.requestImport(uri)
+    }
+    // Ergebnis eines Imports: Erfolg kurz unten, Fehler als Dialog (bleibt stehen, bis man ihn schließt)
+    val notice = vm.importNotice
+    LaunchedEffect(notice) {
+        if (notice != null && notice.ok) { snackbar.showSnackbar(notice.text); if (vm.importNotice === notice) vm.importNotice = null }
     }
     var presetIndex by remember { mutableStateOf(0) }
     // Was die Einstellungsleiste zeigt (Werkzeug oder Lineal)
@@ -642,6 +647,26 @@ fun SketchScreen(
                 NotesHome(vm, onImport = { pickSdocx.launch(arrayOf("*/*")) })
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
             }
+        }
+        if (vm.importBusy) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)).testTag("importLaeuft"), contentAlignment = Alignment.Center) {
+                Surface(shape = RoundedCornerShape(24.dp), tonalElevation = 6.dp, shadowElevation = 12.dp) {
+                    Row(Modifier.padding(horizontal = 28.dp, vertical = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                        Spacer(Modifier.width(16.dp))
+                        Text("Samsung-Notes-Datei wird geöffnet …", fontSize = 16.sp)
+                    }
+                }
+            }
+        }
+        if (notice != null && !notice.ok) {
+            AlertDialog(
+                onDismissRequest = { vm.importNotice = null },
+                title = { Text("Öffnen nicht möglich") },
+                text = { Text(notice.text) },
+                confirmButton = { TextButton(onClick = { vm.importNotice = null }) { Text("OK") } },
+                modifier = Modifier.testTag("importFehler"),
+            )
         }
         // Zurück-Taste im Editor führt zur Notizübersicht
         androidx.activity.compose.BackHandler(enabled = !vm.showLibrary && !showSettings) { openPanel = null; vm.openLibrary() }

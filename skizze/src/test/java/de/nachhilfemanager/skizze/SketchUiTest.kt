@@ -1,5 +1,7 @@
 package de.nachhilfemanager.skizze
 
+import android.content.Intent
+
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -1052,6 +1054,44 @@ class SketchUiTest {
         }
     }
 
+    /** „Öffnen mit“ und „Teilen“ von außen: die Datei muss als neue Notiz ankommen (auch bei laufender App). */
+    @Test
+    fun openWithAndShareImportSdocx() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        fun sample(name: String, x: Float): File {
+            val doc = de.nachhilfemanager.skizze.model.SketchDocument()
+            doc.items += InkItem(1, PenType.STIFT, 0xFF1E5BD8.toInt(), 2f, floatArrayOf(x, 100f, x + 200f, 140f, x + 300f, 300f))
+            return File(ctx.cacheDir, name).apply { writeBytes(NotesExport.buildSdocx(doc, name)) }
+        }
+        // 1) Kaltstart über „Öffnen mit“
+        val view = Intent(Intent.ACTION_VIEW).setClass(ctx, MainActivity::class.java)
+            .setDataAndType(android.net.Uri.fromFile(sample("Physik.sdocx", 50f)), "application/octet-stream")
+        ActivityScenario.launch<MainActivity>(view).use { scenario ->
+            lateinit var vm: SketchViewModel
+            scenario.onActivity { vm = ViewModelProvider(it)[SketchViewModel::class.java] }
+            repeat(10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); settle(1) }
+            assertEquals("Physik", vm.currentNote?.title)
+            assertEquals(1, vm.document.items.size)
+            assertTrue(!vm.showLibrary)
+            // 2) App läuft schon: „Teilen“ an Skizzenblock
+            val send = Intent(Intent.ACTION_SEND).setClass(ctx, MainActivity::class.java).setType("application/sdocx")
+                .putExtra(Intent.EXTRA_STREAM, android.net.Uri.fromFile(sample("Chemie.sdocx", 80f)))
+            scenario.onActivity { act -> act.javaClass.getDeclaredMethod("onNewIntent", Intent::class.java).apply { isAccessible = true }.invoke(act, send) }
+            repeat(10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); settle(1) }
+            assertEquals("Chemie", vm.currentNote?.title)
+            assertEquals(1, vm.document.items.size)
+            compose.onRoot().captureRoboImage("build/screens/45_geteilt_importiert.png")
+            // 3) Teilen ohne Datei: Hinweis-Dialog statt stillem Nichts
+            val empty = Intent(Intent.ACTION_SEND).setClass(ctx, MainActivity::class.java).setType("application/sdocx")
+            scenario.onActivity { act -> act.javaClass.getDeclaredMethod("onNewIntent", Intent::class.java).apply { isAccessible = true }.invoke(act, empty) }
+            settle(6)
+            compose.onNodeWithTag("importFehler").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/46_import_fehler.png")
+            compose.onNodeWithText("OK").performClick(); settle(3)
+            compose.onNodeWithTag("importFehler").assertDoesNotExist()
+        }
+    }
+
     /** Samsung-Notes-Datei importieren (Rundlauf) und einzelne Seiten weitergeben. */
     @Test
     fun importSdocxAndSendSinglePages() {
@@ -1096,6 +1136,10 @@ class SketchUiTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); settle(6)
             compose.onNodeWithContentDescription("Samsung-Notes-Datei öffnen").assertExists()
             compose.onRoot().captureRoboImage("build/screens/44_startseite_import.png")
+            compose.onNodeWithContentDescription("Samsung-Notes-Datei öffnen").performClick(); settle(4)
+            compose.onNodeWithTag("importDateiWaehlen").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/44b_import_hinweis.png")
+            compose.onNodeWithText("Abbrechen").performClick(); settle(3)
             // Kaputte Datei: freundliche Meldung, keine neue Notiz
             val count = vm.notes.size
             val bad = File(file.parentFile, "kaputt.sdocx").apply { writeBytes("nichts".toByteArray()) }

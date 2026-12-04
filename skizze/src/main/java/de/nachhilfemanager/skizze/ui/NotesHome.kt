@@ -118,6 +118,7 @@ fun NotesHome(vm: SketchViewModel, onImport: () -> Unit = {}) {
     var moveNote by remember { mutableStateOf<NoteInfo?>(null) }
     var deleteNote by remember { mutableStateOf<NoteInfo?>(null) }
     var newFolder by remember { mutableStateOf(false) }
+    var importHelp by remember { mutableStateOf(false) }
     var editFolder by remember { mutableStateOf<FolderInfo?>(null) }
     val folder = vm.folders.firstOrNull { it.id == vm.libraryFolder }
     val shown = vm.notes.filter { vm.libraryFolder == null || it.folderId == vm.libraryFolder }
@@ -180,7 +181,7 @@ fun NotesHome(vm: SketchViewModel, onImport: () -> Unit = {}) {
                 Row(
                     Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 24.dp).clip(RoundedCornerShape(50))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                        .clickable(onClick = onImport).padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clickable { importHelp = true }.padding(horizontal = 16.dp, vertical = 10.dp)
                         .semantics { contentDescription = "Samsung-Notes-Datei öffnen" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -199,6 +200,21 @@ fun NotesHome(vm: SketchViewModel, onImport: () -> Unit = {}) {
         }
     }
 
+    if (importHelp) {
+        AlertDialog(
+            onDismissRequest = { importHelp = false },
+            title = { Text("Samsung-Notes-Notiz holen") },
+            text = {
+                Text(
+                    "Samsung Notes speichert Notizen nicht als Dateien – darum tauchen sie in der Dateiauswahl nicht auf.\n\n" +
+                        "Am einfachsten: In Samsung Notes die Notiz öffnen → Teilen → „Samsung Notes-Datei“ → Skizzenblock.\n\n" +
+                        "Liegt schon eine .sdocx-Datei auf dem Tablet (z. B. in „Download“), kannst du sie hier auswählen.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { importHelp = false; onImport() }, modifier = Modifier.testTag("importDateiWaehlen")) { Text("Datei wählen") } },
+            dismissButton = { TextButton(onClick = { importHelp = false }) { Text("Abbrechen") } },
+        )
+    }
     renameNote?.let { n -> NameDialog("Notiz umbenennen", n.title, onSave = { vm.renameNote(n.id, it) }, onDismiss = { renameNote = null }) }
     coverNote?.let { n -> CoverDialog(vm, n, onDismiss = { coverNote = null }) }
     moveNote?.let { n ->

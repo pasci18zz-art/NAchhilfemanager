@@ -236,6 +236,29 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         openNote(n.id)
     }
 
+    /** Meldung nach einem Import: [ok] = Notiz geöffnet (kurze Leiste unten), sonst Fehlerdialog. */
+    class ImportNotice(val ok: Boolean, val text: String)
+
+    /** Gerade läuft ein Import (Fortschrittsanzeige). */
+    var importBusy by mutableStateOf(false)
+        private set
+    var importNotice by mutableStateOf<ImportNotice?>(null)
+
+    /**
+     * Import starten, der unabhängig von der Oberfläche zu Ende läuft (sie kann sich dabei neu aufbauen,
+     * z. B. wenn die App über „Teilen“ startet).
+     */
+    fun requestImport(uri: android.net.Uri) {
+        importBusy = true
+        viewModelScope.launch {
+            val text = try { importSdocx(uri) } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                "Datei konnte nicht geöffnet werden: ${t.message ?: t.javaClass.simpleName}"
+            } finally { importBusy = false }
+            importNotice = ImportNotice(!text.startsWith("Datei konnte nicht"), text)
+        }
+    }
+
     /**
      * Samsung-Notes-Datei (`.sdocx`) als neue Notiz übernehmen und öffnen. Liefert eine Meldung für die Leiste unten.
      */
@@ -272,7 +295,14 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
                 if (r.strokes == 0) "„$title“ geöffnet – keine Handschrift gefunden (Text und Bilder werden nicht übernommen)"
                 else "„$title“ importiert: ${r.pages} ${if (r.pages == 1) "Seite" else "Seiten"}, ${r.strokes} Striche"
             },
-            onFailure = { "Datei konnte nicht geöffnet werden: ${it.message ?: "keine Samsung-Notes-Datei"}" },
+            onFailure = {
+                val why = when (it) {
+                    is SecurityException -> "keine Leseberechtigung für die Datei"
+                    is java.util.zip.ZipException -> "das ist keine Samsung-Notes-Datei (.sdocx)"
+                    else -> it.message ?: it.javaClass.simpleName
+                }
+                "Datei konnte nicht geöffnet werden: $why" + (name?.let { n -> "\n\nDatei: $n" } ?: "")
+            },
         )
     }
 
