@@ -119,6 +119,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.graphics.TransformOrigin
 import android.view.SurfaceView
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -148,7 +153,7 @@ interface SketchActions {
 enum class ExportDialog { NONE, NOTES_HINT, NOTES_FALLBACK }
 
 /** Was in einem Werkzeug-Pop-up angezeigt wird. */
-private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER, LIBRARY, MORE, FILL }
+private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER, LIBRARY, MORE, FILL, PENTYPES }
 
 @Composable
 fun SketchScreen(
@@ -189,6 +194,7 @@ fun SketchScreen(
     var penPopupAt by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var lastPenPopupAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var canvasOrigin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var penMenuSize by remember { mutableStateOf(IntSize.Zero) }
     var slotIndex by remember { mutableStateOf<Int?>(null) }
     var confirmRemovePage by remember { mutableStateOf(false) }
     // Seite, deren Löschen bestätigt werden muss (Seitenleiste)
@@ -197,6 +203,12 @@ fun SketchScreen(
     if (openPanel != null) lastPanel = openPanel
     // Ränder der Leisten (px im Wurzel-Layout): Pop-ups öffnen darunter bzw. darüber
     var topBarsBottom by remember { mutableStateOf(0f) }
+    // Schwebende Glas-Leiste
+    var barPos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Unspecified) }
+    var floatSize by remember { mutableStateOf(IntSize.Zero) }
+    var draggingBar by remember { mutableStateOf(false) }
+    val glassBounds = remember { mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var bottomBarTop by remember { mutableStateOf(Float.NaN) }
     var fullscreen by remember { mutableStateOf(false) }
     var cleanup by remember { mutableStateOf<List<InkItem>?>(null) }
@@ -256,7 +268,21 @@ fun SketchScreen(
             .onSizeChanged { rootSize = it },
     ) {
         val toolRow = @Composable { m: Modifier ->
-            Column(m) {
+            Column(m, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPill(
+                Modifier
+                    .onGloballyPositioned { glassBounds[0] = it.boundsInRoot() }
+                    .longPressDrag(
+                        onStart = { draggingBar = true; openPanel = null; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                        onDrag = { d -> barPos = barPos + d },
+                        onEnd = {
+                            draggingBar = false
+                            if (rootSize.width > 0) vm.setBarPosition(barPos.x / rootSize.width, barPos.y / rootSize.height)
+                        },
+                    )
+                    .testTag("werkzeugleiste"),
+                lifted = draggingBar,
+            ) {
             ToolRow(
                 vm = vm,
                 openPanel = openPanel,
@@ -280,7 +306,8 @@ fun SketchScreen(
                 onSticky = ::newSticky,
                 onExitFullscreen = { fullscreen = false },
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
+            }
+            GlassPill(Modifier.onGloballyPositioned { glassBounds[1] = it.boundsInRoot() }, lifted = draggingBar) {
             ContextBar(
                 vm, barFocus,
                 onColorMenu = { slot, x -> slotIndex = slot; anchors[Panel.COLORS] = x; openPanel = if (openPanel == Panel.COLORS && slot == null) null else Panel.COLORS },
@@ -289,10 +316,13 @@ fun SketchScreen(
                 onSelectAll = { view?.selectAll() },
                 onPaste = { view?.paste(vm.clipboard) },
                 onCenterRuler = { view?.centerRuler() },
+                onPenMenu = { x -> anchors[Panel.PENTYPES] = x; openPanel = if (openPanel == Panel.PENTYPES) null else Panel.PENTYPES },
             )
             }
+            }
         }
-        val barsAtBottom = vm.toolbarBottom && !vm.config.readMode
+        // Schwebende Leiste: Position (links oben, px), unten in der Bildschirmhälfte → Menüs öffnen nach oben
+        val barsAtBottom = !vm.config.readMode && floatSize.height > 0 && barPos.y + floatSize.height / 2f > rootSize.height * 0.55f
         Column(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.onGloballyPositioned { topBarsBottom = it.positionInRoot().y + it.size.height }) {
                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
@@ -314,7 +344,6 @@ fun SketchScreen(
                         onLibrary = { openPanel = null; vm.openLibrary() },
                         onRename = { renameCurrent = true },
                     )
-                    if (!vm.config.readMode && !barsAtBottom) toolRow(Modifier)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 }
             }
@@ -380,6 +409,18 @@ fun SketchScreen(
                         v.config = vm.config
                         v.pageColor = vm.pageColor
                         v.templateBitmaps = vm.templateBitmaps
+                        v.glassRadiusPx = with(density) { GLASS_RADIUS.toPx() }
+                        // Platz der schwebenden Leiste beim Einpassen der Seite freihalten
+                        if (barPos.isSpecified && floatSize.height > 0) {
+                            val barTopInCanvas = barPos.y - canvasOrigin.y
+                            val barBottomInCanvas = barTopInCanvas + floatSize.height
+                            val gap = with(density) { 8.dp.toPx() }
+                            if (barsAtBottom) { v.paddingTopPx = 0f; v.paddingBottomPx = (v.height - barTopInCanvas + gap).coerceAtLeast(0f) }
+                            else { v.paddingBottomPx = 0f; v.paddingTopPx = (barBottomInCanvas + gap).coerceAtLeast(0f) }
+                        }
+                        v.glassRects = if (vm.config.readMode || vm.showLibrary) emptyList() else glassBounds.values.map { r ->
+                            android.graphics.RectF(r.left - canvasOrigin.x, r.top - canvasOrigin.y, r.right - canvasOrigin.x, r.bottom - canvasOrigin.y)
+                        }
                         v.darkSurroundings = dark
                         if (vm.openCounter != seenOpen[0]) {
                             // Andere Notiz geöffnet: Ansicht, Auswahl und Zwischenspeicher neu
@@ -426,23 +467,32 @@ fun SketchScreen(
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
             }
             }
-            if (barsAtBottom) Surface(
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.onGloballyPositioned { bottomBarTop = it.positionInRoot().y },
-            ) {
-                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                    toolRow(Modifier)
-                }
-            }
         }
 
-        // --- Werkzeug-Pop-up (am Werkzeug, wie in Samsung Notes; Leiste unten → Pop-up darüber) ---
-        val fromBottom = barsAtBottom && openPanel != Panel.PAGE && !bottomBarTop.isNaN()
+        // --- Schwebende Glas-Leiste: Position aus den Einstellungen, sonst oben mittig (bzw. unten) ---
+        val margin8 = with(density) { 10.dp.toPx() }
+        if (floatSize.width > 0 && rootSize.width > 0 && !draggingBar) {
+            val defX = (rootSize.width - floatSize.width) / 2f
+            val defY = if (vm.toolbarBottom) rootSize.height - floatSize.height - with(density) { 24.dp.toPx() } else topBarsBottom + margin8
+            val want = if (barPos.isSpecified) barPos
+                else androidx.compose.ui.geometry.Offset(
+                    if (vm.barX >= 0f) vm.barX * rootSize.width else defX,
+                    if (vm.barY >= 0f) vm.barY * rootSize.height else defY,
+                )
+            val clamped = androidx.compose.ui.geometry.Offset(
+                want.x.coerceIn(margin8, (rootSize.width - floatSize.width - margin8).coerceAtLeast(margin8)),
+                want.y.coerceIn(topBarsBottom + margin8 / 2, (rootSize.height - floatSize.height - margin8).coerceAtLeast(topBarsBottom)),
+            )
+            if (clamped != barPos) barPos = clamped
+        }
+        bottomBarTop = if (barsAtBottom) barPos.y else Float.NaN
+        val floatBottom = if (barPos.isSpecified) barPos.y + floatSize.height else topBarsBottom
+
+        // --- Werkzeug-Pop-up (an der Leiste; Leiste unten → Pop-up darüber) ---
         val dismissTop = topBarsBottom
-        val dismissBottom = if (barsAtBottom && !bottomBarTop.isNaN()) bottomBarTop else rootSize.height.toFloat()
+        val dismissBottom = rootSize.height.toFloat()
         if (openPanel != null) {
-            // Tippen außerhalb schließt das Pop-up; die Leisten bleiben bedienbar
+            // Tippen außerhalb schließt das Pop-up
             Box(
                 Modifier
                     .offset { IntOffset(0, dismissTop.roundToInt()) }
@@ -450,6 +500,16 @@ fun SketchScreen(
                     .height(with(density) { (dismissBottom - dismissTop).coerceAtLeast(0f).toDp() })
                     .pointerInput(openPanel) { detectTapGestures { openPanel = null } },
             )
+        }
+        if (!vm.config.readMode && !vm.showLibrary) {
+            val lift by androidx.compose.animation.core.animateFloatAsState(if (draggingBar) 1.03f else 1f, label = "leisteHeben")
+            Box(
+                Modifier
+                    .offset { IntOffset((if (barPos.isSpecified) barPos.x else -10000f).roundToInt(), (if (barPos.isSpecified) barPos.y else 0f).roundToInt()) }
+                    .graphicsLayer { scaleX = lift; scaleY = lift }
+                    .onSizeChanged { floatSize = it }
+                    .widthIn(max = with(density) { (rootSize.width - 2 * margin8).coerceAtLeast(200f).toDp() }),
+            ) { toolRow(Modifier) }
         }
         lastPanel?.let { panel ->
             val panelWidth = when (panel) {
@@ -465,6 +525,7 @@ fun SketchScreen(
                 Panel.LIBRARY -> 420.dp
                 Panel.MORE -> 320.dp
                 Panel.FILL -> 360.dp
+                Panel.PENTYPES -> 280.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
@@ -472,7 +533,7 @@ fun SketchScreen(
             val cx = anchors[panel] ?: (rootSize.width / 2f)
             val x = (cx - wPx / 2).coerceIn(margin, (rootSize.width - wPx - margin).coerceAtLeast(margin))
             val bottomMode = barsAtBottom && panel != Panel.PAGE && !bottomBarTop.isNaN()
-            val top = topBarsBottom + gapPx
+            val top = (if (panel == Panel.PAGE) topBarsBottom else maxOf(topBarsBottom, floatBottom)) + gapPx
             val maxH = with(density) {
                 (if (bottomMode) bottomBarTop - gapPx - topBarsBottom - margin else rootSize.height - top - margin).coerceAtLeast(200f).toDp()
             }
@@ -512,6 +573,7 @@ fun SketchScreen(
                                 onAssist = { openPanel = Panel.ASSIST },
                                 onDone = { openPanel = null },
                             )
+                            Panel.PENTYPES -> PenTypesPanel(vm) { openPanel = null }
                             Panel.FILL -> PanelCard(360.dp, Modifier.testTag("menue_fuellung")) {
                                 SectionLabel("Füllung (Rechteck, Ellipse, Dreieck, Raute)")
                                 FillChooser(vm.fillBase, vm.fillAlpha) { base, alpha -> vm.setFill(base, alpha) }
@@ -540,19 +602,24 @@ fun SketchScreen(
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { penPopupAt = null } })
         }
         run {
+            // Kleines Stift-Pop-up über der Stiftspitze (wie Samsung Notes), springt federnd auf
             val at = penPopupAt ?: lastPenPopupAt
-            // Mittelpunkt an der Stiftspitze, so verschoben, dass die runde Scheibe ganz sichtbar ist
-            val rad = with(density) { PEN_MENU_RADIUS.toPx() + 8.dp.toPx() }
-            val cx = at.x.coerceIn(rad, (rootSize.width - rad).coerceAtLeast(rad))
-            val cy = at.y.coerceIn(topBarsBottom + rad, (rootSize.height - rad).coerceAtLeast(topBarsBottom + rad))
-            RadialPenMenu(
-                vm,
-                visible = penPopupAt != null,
-                center = androidx.compose.ui.geometry.Offset(cx, cy),
-                onClose = { penPopupAt = null },
-                onPenSettings = { penPopupAt = null; if (vm.config.tool != Tool.PEN) vm.selectTool(Tool.PEN); barFocus = BarFocus.TOOL },
-                onMoreColors = { penPopupAt = null; slotIndex = null; openPanel = Panel.COLORS },
-            )
+            val gap = with(density) { 22.dp.toPx() }
+            val margin = with(density) { 12.dp.toPx() }
+            val w = penMenuSize.width.toFloat(); val h = penMenuSize.height.toFloat()
+            val x = (at.x - w / 2f).coerceIn(margin, (rootSize.width - w - margin).coerceAtLeast(margin))
+            val above = at.y - gap - h
+            val y = if (above > topBarsBottom + margin) above else (at.y + gap).coerceAtMost((rootSize.height - h - margin).coerceAtLeast(margin))
+            val origin = TransformOrigin(if (w > 0) ((at.x - x) / w).coerceIn(0f, 1f) else 0.5f, if (above > topBarsBottom + margin) 1f else 0f)
+            Box(Modifier.offset { IntOffset(x.roundToInt(), y.roundToInt()) }.onSizeChanged { penMenuSize = it }) {
+                AnimatedVisibility(
+                    visible = penPopupAt != null,
+                    enter = fadeIn(tween(120)) + scaleIn(spring(dampingRatio = 0.62f, stiffness = 420f), initialScale = 0.6f, transformOrigin = origin),
+                    exit = fadeOut(tween(110)) + scaleOut(tween(ONE_UI_SHORT, easing = OneUiEasing), targetScale = 0.85f, transformOrigin = origin),
+                ) {
+                    PenQuickMenu(vm, onClose = { penPopupAt = null })
+                }
+            }
         }
 
         // --- Startseite mit allen Notizen (wie Samsung Notes) ---
@@ -871,17 +938,15 @@ private fun ToolRow(
     val ic = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
     fun anchorMod(p: Panel) = Modifier.onGloballyPositioned { onAnchor(p, it.positionInRoot().x + it.size.width / 2f) }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val compact = maxWidth < 900.dp
+    Box(modifier) {
         Row(
             Modifier
-                .fillMaxWidth()
-                .height(56.dp)
+                .height(54.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(8.dp))
             ToolButton(Tool.PEN, "Stift (${c.penType.label})", c.tool == Tool.PEN, openPanel == Panel.PEN, { onTool(Tool.PEN) }, { onLongTool(Tool.PEN) }, anchorMod(Panel.PEN)) {
                 penGlyph(Color(c.penColor), ic)
             }

@@ -449,7 +449,22 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectPageColor(c: Int) { pageColor = c; prefs.edit().putInt("papierfarbe", c).apply() }
 
-    fun changeToolbarBottom(v: Boolean) { toolbarBottom = v; prefs.edit().putBoolean("leisteUnten", v).apply() }
+    fun changeToolbarBottom(v: Boolean) {
+        toolbarBottom = v
+        barX = -1f; barY = -1f
+        prefs.edit().putBoolean("leisteUnten", v).remove("leisteX").remove("leisteY").apply()
+    }
+
+    /** Position der schwebenden Leiste (Anteil der Bildschirmbreite/-höhe für die linke obere Ecke; −1 = Standard). */
+    var barX by mutableFloatStateOf(prefs.getFloat("leisteX", -1f))
+        private set
+    var barY by mutableFloatStateOf(prefs.getFloat("leisteY", -1f))
+        private set
+
+    fun setBarPosition(x: Float, y: Float) {
+        barX = x; barY = y
+        prefs.edit().putFloat("leisteX", x).putFloat("leisteY", y).apply()
+    }
 
     fun selectColorSet(i: Int) { colorSet = i.coerceIn(0, COLOR_SETS.size - 1); prefs.edit().putInt("farbsatz", colorSet).apply() }
 

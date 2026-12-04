@@ -124,9 +124,15 @@ class SketchView(context: Context) : View(context) {
 
     /** Platz, den Leisten oben/unten verdecken (px). */
     var paddingTopPx = 0f
-        set(value) { if (field != value) { field = value; fitPending = true; requestFit() } }
+        set(value) { if (field != value) { field = value; paddingChanged() } }
     var paddingBottomPx = 0f
-        set(value) { if (field != value) { field = value; fitPending = true; requestFit() } }
+        set(value) { if (field != value) { field = value; paddingChanged() } }
+    /** Hat der Nutzer die Ansicht schon selbst verschoben/gezoomt? Dann nicht mehr neu einpassen. */
+    private var userMoved = false
+
+    private fun paddingChanged() {
+        if (!userMoved) { fitPending = true; requestFit() } else if (width > 0) { clampOffset(); invalidate() }
+    }
 
     private val density = resources.displayMetrics.density
     private val marginPx = 16f * density
@@ -352,6 +358,7 @@ class SketchView(context: Context) : View(context) {
     }
 
     fun fitToScreen() {
+        userMoved = false
         zoom = 1f
         fitPending = true
         requestFit()
@@ -748,7 +755,54 @@ class SketchView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * Frosted Glass: Bereiche (px dieser Ansicht, abgerundet), hinter denen die schwebenden Leisten liegen. Dort wird
+     * eine weichgezeichnete, leicht gesättigte Kopie der Seite gezeichnet – die Leiste darüber ist durchscheinend.
+     */
+    var glassRects: List<RectF> = emptyList()
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var glassRadiusPx = 0f
+    private var sceneNode: RenderNode? = null
+    /** Eine RenderNode je Glasfläche (eine gezeichnete RenderNode darf im selben Bild nicht umgebaut werden). */
+    private val glassNodes = ArrayList<RenderNode>()
+    private var glassEffect: android.graphics.RenderEffect? = null
+
     override fun onDraw(canvas: Canvas) {
+        if (glassRects.isEmpty() || !canvas.isHardwareAccelerated || width == 0) { drawScene(canvas); return }
+        val scene = sceneNode ?: RenderNode("szene").also { sceneNode = it }
+        scene.setPosition(0, 0, width, height)
+        val rc = scene.beginRecording()
+        drawScene(rc)
+        scene.endRecording()
+        canvas.drawRenderNode(scene)
+        val effect = glassEffect ?: runCatching {
+            val blur = android.graphics.RenderEffect.createBlurEffect(22f * density, 22f * density, android.graphics.Shader.TileMode.CLAMP)
+            val sat = android.graphics.ColorMatrix().apply { setSaturation(1.35f) }
+            android.graphics.RenderEffect.createChainEffect(
+                android.graphics.RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(sat)), blur,
+            )
+        }.getOrNull().also { glassEffect = it } ?: return
+        val margin = 44f * density
+        while (glassNodes.size < glassRects.size) glassNodes += RenderNode("glas${glassNodes.size}")
+        for ((i, r) in glassRects.withIndex()) {
+            val glass = glassNodes[i]
+            val l = (r.left - margin).toInt(); val t = (r.top - margin).toInt()
+            val rr = (r.right + margin).toInt(); val b = (r.bottom + margin).toInt()
+            glass.setPosition(l, t, rr, b)
+            glass.setRenderEffect(effect)
+            val g = glass.beginRecording()
+            g.translate(-l.toFloat(), -t.toFloat())
+            g.drawRenderNode(scene)
+            glass.endRecording()
+            canvas.save()
+            val clip = Path().apply { addRoundRect(r, glassRadiusPx, glassRadiusPx, Path.Direction.CW) }
+            canvas.clipPath(clip)
+            canvas.drawRenderNode(glass)
+            canvas.restore()
+        }
+    }
+
+    private fun drawScene(canvas: Canvas) {
         // Nur den eigenen Bereich füllen (drawColor würde in Compose auch die Leisten darüber übermalen)
         canvas.clipRect(0, 0, width, height)
         surroundPaint.color = if (darkSurroundings) 0xFF15171D.toInt() else 0xFFEDEDED.toInt()
@@ -1569,6 +1623,7 @@ class SketchView(context: Context) : View(context) {
                 velocity?.clear()
             }
             MotionEvent.ACTION_MOVE -> {
+                userMoved = true
                 if (count != navCount) { navCx = m[0]; navCy = m[1]; navSpan = m[2]; navCount = count; return }
                 if (!navMoved && hypot(e.x - navStartX, e.y - navStartY) > touchSlop) navMoved = true
                 if (count >= 2) navMoved = true

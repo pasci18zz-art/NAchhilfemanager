@@ -29,7 +29,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.12.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.13.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -57,6 +57,10 @@ kopieren, Teilen, Einfügen, Seite hinzufügen, Seitenvorlage, Mit Finger zeichn
 **Werkzeugleiste** oben (Standard) oder unten, umschaltbar in den Einstellungen. Unten öffnen sich die
 Werkzeug-Menüs nach oben.
 
+**Schwebende Glas-Leiste** (wie in GoodNotes): Werkzeugleiste und Einstellungsleiste sind zwei abgerundete
+Pillen über der Seite, mit **Frosted Glass** (die Seite darunter scheint unscharf durch). **Lange drücken und
+ziehen** verschiebt sie; die Position bleibt gespeichert. Die Seite lässt oben (bzw. unten) Platz für die Leiste.
+
 **Werkzeugleiste** (schlicht): Stift · Textmarker · Radierer · Auswahl · Formen | Rückgängig · Wiederholen |
 Objekte · Notizzettel · Lineal · **⊕ Weitere Werkzeuge** (Schrift-Assistent, Schreibfeld, Laserpointer,
 Zoom-Sperre).
@@ -66,7 +70,7 @@ gewählten Werkzeugs und gleitet beim Wechsel weich über.
 
 | Werkzeug | Einstellungsleiste |
 |---|---|
-| Stift | Stiftarten (der gewählte Stift steht höher) · vier feste Farben + Farb-Menü · Größe 0–100 · drei Stufen (lange drücken = aktuelle Größe festlegen) · Favoriten mit Stern |
+| Stift | **aktueller Stift** (antippen = Untermenü mit allen Stiftarten) · Stern + **Favoriten als Stifte** in ihrer Farbe · vier feste Farben + Farb-Menü · Größe 0–100 · drei Stufen (lange drücken = aktuelle Größe festlegen) |
 | Textmarker | Farben · Größe · Deckkraft · „Gerade Linien“ |
 | Radierer | Strich/Bereich · Größe · „Nur Textmarker“ · „Formen auch“ · Alles löschen |
 | Auswahl | Lasso/Rechteck · Alles auswählen · Einfügen |
@@ -129,17 +133,9 @@ Die Leiste kann oben (Standard) oder unten stehen (Einstellungen).
 
 ## Stift-Pop-up
 
-S Pen über der Seite schweben lassen und die **Stifttaste kurz drücken**: An der Stiftspitze öffnet sich
-ein **rundes Menü**. Die Scheibe wächst federnd auf, die Knöpfe fliegen nacheinander aus der Mitte heraus,
-beim Antippen geben sie spürbar nach (mit kurzer Vibration).
-
-- **Mitte:** Farbtupfer des aktuellen Stifts – öffnet die Stift-Einstellungen
-- **Innerer Ring:** Stift, Textmarker, Radierer, Auswahl, Formen, Laserpointer, Rückgängig, Wiederholen
-- **Außen oben:** die fünf Stiftarten, Spitze nach außen
-- **Außen rechts:** die vier festen Farben und „Mehr Farben“
-- **Außen links unten:** die drei Stärken
-
-Antippen daneben schließt es. Taste gedrückt halten und schreiben radiert weiterhin. Abschaltbar in den
+S Pen über der Seite schweben lassen und die **Stifttaste kurz drücken**: Über der Stiftspitze springt ein kleines
+Glas-Pop-up auf – in einer Zeile die Favoriten-Stifte (ohne Favoriten: Kugelschreiber, Füller, Bleistift), Stift,
+Textmarker, Radierer, Auswahl, Rückgängig und die vier Farben. Antippen wählt und schließt. Abschaltbar in den
 Einstellungen.
 
 Samsungs eigenes Menü auf der Stifttaste („Air Command“) gehört zum System. Öffnet sich das statt des

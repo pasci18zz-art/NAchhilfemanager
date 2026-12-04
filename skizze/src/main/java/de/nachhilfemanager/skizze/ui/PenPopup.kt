@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -261,4 +263,74 @@ private fun DrawScope.gearDot(color: Color, ring: Color) {
     }
     drawCircle(ring, rOut * 0.78f, m, style = Stroke(rOut * 0.14f))
     drawCircle(color, rOut * 0.5f, m)
+}
+
+/**
+ * Einfaches Stift-Pop-up an der Stiftspitze (Stifttaste beim Schweben), wie in Samsung Notes: eine kleine Glas-Pille
+ * mit den Favoriten-Stiften, den vier wichtigsten Werkzeugen und den vier Farben. Antippen wählt und schließt.
+ */
+@Composable
+fun PenQuickMenu(vm: SketchViewModel, onClose: () -> Unit) {
+    val c = vm.config
+    val ic = MaterialTheme.colorScheme.onSurface
+    val haptic = LocalHapticFeedback.current
+    fun pick(a: () -> Unit) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); a(); onClose() }
+    GlassPill(Modifier.testTag("stiftPopup")) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.padding(horizontal = 10.dp).height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
+        ) {
+            // Favoriten als Stifte; ohne Favoriten die drei Grundstifte
+            val pens = vm.favorites.take(5).ifEmpty {
+                listOf(PenType.STIFT, PenType.FUELLER, PenType.BLEISTIFT).map { de.nachhilfemanager.skizze.PenFavorite(it, c.penColor, c.penSize) }
+            }
+            pens.forEach { f ->
+                val active = c.tool == Tool.PEN && c.penType == f.pen && (vm.favorites.isEmpty() || (c.penColor == f.color && c.penSize == f.size))
+                Box(
+                    Modifier.width(30.dp).height(50.dp).clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { pick { if (vm.favorites.isEmpty()) vm.selectPenType(f.pen) else vm.applyFavorite(f) } }
+                        .semantics { contentDescription = "Stift ${f.pen.label}" },
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    PenIllustration(
+                        f.pen, Color(f.color), Color(0xFF5E6168),
+                        Modifier.offset(y = if (active) 2.dp else 9.dp).width(13.dp).height(42.dp),
+                    )
+                }
+            }
+            Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant))
+            QuickIcon("Stift", c.tool == Tool.PEN, { pick { vm.selectTool(Tool.PEN) } }) { penGlyph(Color(c.penColor), ic) }
+            QuickIcon("Textmarker", c.tool == Tool.HIGHLIGHTER, { pick { vm.selectTool(Tool.HIGHLIGHTER) } }) { highlighterGlyph(Color(c.highlighterColor), ic) }
+            QuickIcon("Radierer", c.tool == Tool.ERASER, { pick { vm.selectTool(Tool.ERASER) } }) { eraserGlyph(ic) }
+            QuickIcon("Auswahl", c.tool == Tool.SELECT, { pick { vm.selectTool(Tool.SELECT) } }) { selectGlyph(ic) }
+            QuickIcon("Rückgängig", false, { vm.undo() }, enabled = vm.canUndo) { undoGlyph(ic) }
+            Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(28.dp).background(MaterialTheme.colorScheme.outlineVariant))
+            val current = when (c.tool) { Tool.HIGHLIGHTER -> c.highlighterColor; Tool.SHAPES -> c.shapeColor; else -> c.penColor }
+            vm.slots().forEach { col ->
+                val sel = (col and 0xFFFFFF) == (current and 0xFFFFFF)
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).clickable(role = Role.RadioButton) { pick { vm.quickColor(col) } }
+                        .semantics { contentDescription = "Farbe" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sel) Box(Modifier.size(30.dp).border(2.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), CircleShape))
+                    Box(Modifier.size(22.dp).clip(CircleShape).background(Color(col)).border(0.6.dp, Color.Black.copy(alpha = 0.12f), CircleShape))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickIcon(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true, glyph: DrawScope.() -> Unit) {
+    val bg by animateColorAsState(
+        if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0f), tween(ONE_UI_SHORT), label = "quick",
+    )
+    Box(
+        Modifier.size(42.dp).clip(CircleShape).background(bg).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.35f }
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Glyph(24.dp, glyph) }
 }

@@ -1008,6 +1008,33 @@ fun RulerPanel(vm: SketchViewModel, onDone: () -> Unit) {
     }
 }
 
+/** Untermenü Stiftarten (vom aktuellen Stift in der Einstellungsleiste). */
+@Composable
+fun PenTypesPanel(vm: SketchViewModel, onDone: () -> Unit) {
+    val c = vm.config
+    val body = Color(0xFF5E6168)
+    PanelCard(280.dp, Modifier.testTag("menue_stiftarten")) {
+        listOf(PenType.FUELLER, PenType.STIFT, PenType.BLEISTIFT, PenType.KALLIGRAFIE, PenType.PINSEL).forEach { p ->
+            val sel = c.penType == p
+            val bg by animateColorAsState(if (sel) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0f), tween(ONE_UI_SHORT), label = "stiftart")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(bg)
+                    .clickable(role = Role.RadioButton) { vm.selectPenType(p); onDone() }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .semantics { contentDescription = p.label },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(width = 22.dp, height = 50.dp)) {
+                    PenIllustration(p, Color(if (sel) c.penColor else 0xFF2B2B2B.toInt()), body, Modifier.width(18.dp).height(48.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(p.label, fontSize = 16.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                if (sel) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
 /** ⊕ Weitere Werkzeuge: Kacheln mit Namen (Schrift-Assistent, Schreibfeld, Laserpointer, Zoom-Sperre). */
 @Composable
 fun MoreToolsPanel(vm: SketchViewModel, onAssist: () -> Unit, onDone: () -> Unit) {

@@ -327,7 +327,10 @@ class SketchUiTest {
             compose.onNodeWithTag("menue_stift").assertExists()
             compose.onRoot().captureRoboImage("build/screens/07_menue_stift.png")
             // Stifte sind ein Untermenü: erst „Stiftart wählen“, dann in der Liste den Stift
-            // Stiftarten stehen direkt in der Einstellungsleiste unter der Werkzeugleiste
+            // Aktuellen Stift antippen → Untermenü mit allen Stiftarten
+            compose.onNodeWithContentDescription("Stiftart wählen").performClick(); settle(6)
+            compose.onNodeWithTag("menue_stiftarten").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/07b_stiftarten.png")
             compose.onNodeWithContentDescription("Bleistift").performClick(); settle(6)
             assertEquals(PenType.BLEISTIFT, vm.config.penType)
 

@@ -81,6 +81,7 @@ fun ContextBar(
     onSelectAll: () -> Unit,
     onPaste: () -> Unit,
     onCenterRuler: () -> Unit,
+    onPenMenu: (anchorX: Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val c = vm.config
@@ -92,10 +93,10 @@ fun ContextBar(
                 (fadeOut(tween(120)) + slideOutVertically(tween(ONE_UI_SHORT)) { -it / 4 })
         },
         label = "einstellungsleiste",
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier,
     ) { k ->
         Row(
-            Modifier.fillMaxWidth().height(52.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+            Modifier.height(50.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)
                 .testTag("einstellungen_$k"),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
@@ -103,13 +104,12 @@ fun ContextBar(
             when {
                 k == "lineal" -> RulerSettings(vm, onCenterRuler)
                 c.tool == Tool.PEN -> {
-                    Box(Modifier.testTag("menue_stift")) { PenTypes(vm) }
+                    Box(Modifier.testTag("menue_stift")) { CurrentPen(vm, onPenMenu) }
+                    Favorites(vm)
                     BarDivider()
                     Slots(vm, onColorMenu)
                     BarDivider()
                     SizeControls(vm)
-                    BarDivider()
-                    Favorites(vm)
                 }
                 c.tool == Tool.HIGHLIGHTER -> {
                     Box(Modifier.testTag("menue_marker")) { Slots(vm, onColorMenu) }
@@ -168,7 +168,31 @@ fun BarDivider() {
     Box(Modifier.padding(horizontal = 8.dp).width(1.dp).height(26.dp).background(MaterialTheme.colorScheme.outlineVariant))
 }
 
+/** Der aktuelle Stift; antippen öffnet das Untermenü mit allen Stiftarten. */
+@Composable
+private fun CurrentPen(vm: SketchViewModel, onPenMenu: (Float) -> Unit) {
+    val c = vm.config
+    val x = remember { floatArrayOf(0f) }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+            .onGloballyPositioned { x[0] = it.positionInRoot().x + it.size.width / 2f }
+            .clickable { onPenMenu(x[0]) }
+            .padding(start = 8.dp, end = 4.dp)
+            .height(44.dp)
+            .semantics { contentDescription = "Stiftart wählen" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PenIllustration(c.penType, Color(c.penColor), Color(0xFF5E6168), Modifier.offset(y = 6.dp).width(14.dp).height(44.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(c.penType.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp))
+    }
+}
+
 /** Stiftarten als kleine Stifte – der gewählte steht höher (wie in Samsung Notes). */
+@Suppress("unused")
 @Composable
 private fun PenTypes(vm: SketchViewModel) {
     val c = vm.config
@@ -291,13 +315,18 @@ private fun Favorites(vm: SketchViewModel) {
             .semantics { contentDescription = if (fav) "Aus Favoriten entfernen" else "Als Favorit speichern" },
         contentAlignment = Alignment.Center,
     ) { Glyph(22.dp) { starGlyph(star, filled = fav) } }
+    // Favoriten als echte Stifte in ihrer Farbe (wie in Samsung Notes); der aktive steht höher
     vm.favorites.forEach { f ->
+        val active = f == current
+        val lift by animateDpAsState(if (active) 0.dp else 8.dp, tween(ONE_UI_MEDIUM, easing = OneUiEasing), label = "favHoehe")
         Box(
-            Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)
+            Modifier.width(26.dp).height(46.dp).clip(RoundedCornerShape(8.dp))
                 .combinedClickable(onClick = { vm.applyFavorite(f) }, onLongClick = { vm.removeFavorite(f) })
                 .semantics { contentDescription = "Favorit ${f.pen.label}" },
-            contentAlignment = Alignment.Center,
-        ) { Box(Modifier.size((5f + f.size * 1.3f).coerceAtMost(20f).dp).clip(CircleShape).background(Color(f.color))) }
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            PenIllustration(f.pen, Color(f.color), Color(f.color).copy(alpha = 0.85f).compositeOverWhite(), Modifier.offset(y = lift + 4.dp).width(13.dp).height(42.dp))
+        }
     }
 }
 
@@ -446,3 +475,8 @@ private fun BarChoice(label: String, selected: Boolean, onClick: () -> Unit, con
         contentAlignment = Alignment.Center,
     ) { content() }
 }
+
+/** Farbe mit Deckkraft auf Weiß (für Stiftschäfte in Favoritenfarbe). */
+private fun Color.compositeOverWhite(): Color = Color(
+    red = red * alpha + (1 - alpha), green = green * alpha + (1 - alpha), blue = blue * alpha + (1 - alpha), alpha = 1f,
+)
