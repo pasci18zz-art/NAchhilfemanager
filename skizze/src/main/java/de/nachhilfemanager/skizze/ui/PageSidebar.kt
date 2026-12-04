@@ -71,6 +71,8 @@ fun PageSidebar(
     onDelete: (Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onSendPages: (Set<Int>) -> Unit = {},
+    onCopyPages: (Set<Int>) -> Unit = {},
 ) {
     val sel = vm.selectedPages
     val single = sel.singleOrNull()
@@ -106,6 +108,16 @@ fun PageSidebar(
                 SideIcon(Icons.Rounded.KeyboardArrowDown, "Seite nach unten", single != null && single < vm.pageCount - 1) { vm.movePage(single!!, 1); onGoTo(single + 1) }
                 SideIcon(Icons.Rounded.Delete, "Seite löschen", single != null && vm.pageCount > 1) { onDelete(single!!) }
             }
+            // Gewählte Seiten weitergeben (ohne Auswahl: die aktuelle Seite ist gewählt, sobald man eine antippt)
+            androidx.compose.animation.AnimatedVisibility(visible = sel.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PageAction(if (sel.size == 1) "Seite an Samsung Notes" else "${sel.size} Seiten an Samsung Notes", Modifier.weight(1f)) { onSendPages(sel) }
+                    PageAction("Als Bild kopieren", Modifier.weight(1f)) { onCopyPages(sel) }
+                }
+            }
             var anchor = 0f
             Box(
                 Modifier
@@ -122,6 +134,17 @@ fun PageSidebar(
                 Text("Vorlage & Papier", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
+    }
+}
+
+@Composable
+private fun PageAction(label: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 9.dp).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer, textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 15.sp)
     }
 }
 

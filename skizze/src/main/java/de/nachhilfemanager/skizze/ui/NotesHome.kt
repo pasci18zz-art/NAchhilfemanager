@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material3.AlertDialog
@@ -111,7 +112,7 @@ val COVER_ICONS: List<Pair<String, DrawScope.(Color) -> Unit>> = listOf(
  * Seite), unten rechts „+“ für eine neue Notiz. Lange drücken auf eine Karte: umbenennen, Cover, verschieben, löschen.
  */
 @Composable
-fun NotesHome(vm: SketchViewModel) {
+fun NotesHome(vm: SketchViewModel, onImport: () -> Unit = {}) {
     var renameNote by remember { mutableStateOf<NoteInfo?>(null) }
     var coverNote by remember { mutableStateOf<NoteInfo?>(null) }
     var moveNote by remember { mutableStateOf<NoteInfo?>(null) }
@@ -174,6 +175,18 @@ fun NotesHome(vm: SketchViewModel) {
                             )
                         }
                     }
+                }
+                // Samsung-Notes-Datei öffnen
+                Row(
+                    Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 24.dp).clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                        .clickable(onClick = onImport).padding(horizontal = 16.dp, vertical = 10.dp)
+                        .semantics { contentDescription = "Samsung-Notes-Datei öffnen" },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.FileOpen, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Samsung-Notes-Datei öffnen", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 // Neue Notiz
                 Box(

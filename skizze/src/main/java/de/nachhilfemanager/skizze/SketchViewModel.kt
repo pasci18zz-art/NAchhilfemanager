@@ -236,6 +236,46 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         openNote(n.id)
     }
 
+    /**
+     * Samsung-Notes-Datei (`.sdocx`) als neue Notiz übernehmen und öffnen. Liefert eine Meldung für die Leiste unten.
+     */
+    suspend fun importSdocx(uri: android.net.Uri): String {
+        val app = getApplication<Application>()
+        val name = runCatching {
+            app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                    // Schutz vor riesigen Dateien
+                    val buf = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(64 * 1024)
+                    while (true) {
+                        val r = input.read(chunk); if (r < 0) break
+                        buf.write(chunk, 0, r)
+                        require(buf.size() <= MAX_IMPORT_BYTES) { "Datei ist zu groß" }
+                    }
+                    buf.toByteArray()
+                } ?: error("Datei lässt sich nicht lesen")
+                de.nachhilfemanager.skizze.export.SdocxImport.read(bytes)
+            }
+        }
+        return result.fold(
+            onSuccess = { r ->
+                r.document.changeStyle(PageStyle.entries.getOrElse(prefs.getInt("seitenstil", 0)) { PageStyle.PAGES })
+                val title = name?.removeSuffix(".sdocx")?.removeSuffix(".SDOCX")?.trim()?.takeIf { it.isNotEmpty() } ?: "Importierte Notiz"
+                val n = store.create(title, libraryFolder, r.document)
+                notes = store.notes()
+                openNote(n.id)
+                refreshNoteThumb(n.id)
+                if (r.strokes == 0) "„$title“ geöffnet – keine Handschrift gefunden (Text und Bilder werden nicht übernommen)"
+                else "„$title“ importiert: ${r.pages} ${if (r.pages == 1) "Seite" else "Seiten"}, ${r.strokes} Striche"
+            },
+            onFailure = { "Datei konnte nicht geöffnet werden: ${it.message ?: "keine Samsung-Notes-Datei"}" },
+        )
+    }
+
     fun renameNote(id: String, title: String) { store.update(id) { it.copy(title = title.trim().ifEmpty { it.title }) }; notes = store.notes() }
 
     fun setCover(id: String, color: Int, icon: Int) { store.update(id) { it.copy(coverColor = color, coverIcon = icon) }; notes = store.notes() }
@@ -997,17 +1037,41 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun exportCopy(): SketchDocument =
         SketchDocument(document.format, document.items.toMutableList(), document.pageCount, document.pageStyle, document.templates.toMutableList())
 
-    suspend fun export(): NotesExport.Exported {
-        val copy = exportCopy()
+    /**
+     * Kopie nur mit den Seiten [pages] (in ihrer Reihenfolge, lückenlos hintereinander) – für „Seiten an Samsung
+     * Notes“ und „Seiten als Bild kopieren“.
+     */
+    fun pagesCopy(pages: Collection<Int>): SketchDocument {
+        val order = pages.filter { it in 0 until document.pageCount }.distinct().sorted()
+        val step = document.format.height + document.gap
+        val items = ArrayList<Item>()
+        order.forEachIndexed { i, k ->
+            val move = de.nachhilfemanager.skizze.model.Affine.translate(0f, (i - k) * step)
+            document.itemsOnPage(k).forEach { items += if (i == k) it else it.transformed(move) }
+        }
+        return SketchDocument(
+            document.format, items, order.size.coerceAtLeast(1), document.pageStyle,
+            order.map { document.templateOf(it) }.toMutableList(),
+        )
+    }
+
+    /** Sind auf den Seiten [pages] Elemente? */
+    fun pagesEmpty(pages: Collection<Int>): Boolean = pages.all { document.itemsOnPage(it).isEmpty() }
+
+    suspend fun export(pages: Collection<Int>? = null): NotesExport.Exported {
+        val copy = if (pages == null) exportCopy() else pagesCopy(pages)
         val mark = markShapes
         val paper = pageColor
         val templates = exportTemplate
-        val title = currentNote?.title
+        val title = currentNote?.title?.let { t ->
+            if (pages == null) t else t + " – " + pages.sorted().let { p -> if (p.size == 1) "Seite ${p[0] + 1}" else "Seiten " + p.joinToString(", ") { "${it + 1}" } }
+        }
         return withContext(Dispatchers.IO) { NotesExport.export(getApplication(), copy, mark, paper, templates, title) }
     }
 
     companion object {
         const val MAX_UNDO = 200
+        const val MAX_IMPORT_BYTES = 64 * 1024 * 1024
         const val RECENT_COUNT = 5
         const val MAX_FAVORITES = 8
         const val MAX_CUSTOM_COLORS = 16

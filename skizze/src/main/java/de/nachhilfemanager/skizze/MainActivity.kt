@@ -1,6 +1,9 @@
 package de.nachhilfemanager.skizze
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,11 +30,30 @@ class MainActivity : ComponentActivity() {
 
     private val vm: SketchViewModel by viewModels()
 
+    /** Von außen übergebene Datei, die noch importiert werden muss. */
+    private var pendingImport by mutableStateOf<Uri?>(null)
+
+    private fun takeImport(intent: Intent?) {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        } ?: return
+        intent?.action = null // nach Drehen/Neuaufbau nicht erneut importieren
+        pendingImport = uri
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeImport(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Einstrichige Schrift für Text-Elemente (klein, wird einmal geladen)
         runCatching { assets.open("fonts/ems_readability.txt").use { StrokeFont.load(it) } }
+        if (savedInstanceState == null) takeImport(intent)
         val downloadsPath = Environment.DIRECTORY_DOWNLOADS + "/" + NotesExport.DOWNLOAD_FOLDER
         setContent {
             SkizzeTheme {
@@ -40,11 +62,15 @@ class MainActivity : ComponentActivity() {
                 var busy by remember { mutableStateOf(false) }
                 var dialog by remember { mutableStateOf(ExportDialog.NONE) }
 
-                fun runExport(after: (NotesExport.Exported) -> Unit) {
-                    if (busy || vm.empty) return
+                fun runExport(pages: Set<Int>? = null, after: (NotesExport.Exported) -> Unit) {
+                    if (busy) return
+                    if (if (pages == null) vm.empty else vm.pagesEmpty(pages)) {
+                        if (pages != null) scope.launch { snackbar.showSnackbar("Auf den gewählten Seiten ist noch nichts") }
+                        return
+                    }
                     busy = true
                     scope.launch {
-                        val result = runCatching { vm.export() }
+                        val result = runCatching { vm.export(pages) }
                         busy = false
                         result.onSuccess(after).onFailure {
                             snackbar.showSnackbar("Export fehlgeschlagen: ${it.message ?: it.javaClass.simpleName}")
@@ -54,12 +80,33 @@ class MainActivity : ComponentActivity() {
 
                 val actions = remember {
                     object : SketchActions {
-                        override fun openInNotes() = runExport { exported ->
+                        fun sendToNotes(exported: NotesExport.Exported) {
                             val opened = NotesExport.openInSamsungNotes(this@MainActivity, exported)
                             dialog = when {
                                 !opened -> ExportDialog.NOTES_FALLBACK
                                 vm.showNotesHint -> ExportDialog.NOTES_HINT
                                 else -> ExportDialog.NONE
+                            }
+                        }
+
+                        override fun openInNotes() = runExport { sendToNotes(it) }
+
+                        override fun openPagesInNotes(pages: Set<Int>) = runExport(pages) { sendToNotes(it) }
+
+                        override fun copyPagesImage(pages: Set<Int>) {
+                            if (vm.pagesEmpty(pages)) {
+                                scope.launch { snackbar.showSnackbar("Auf den gewählten Seiten ist noch nichts") }
+                                return
+                            }
+                            val copy = vm.pagesCopy(pages)
+                            scope.launch {
+                                val ok = withContext(Dispatchers.Default) {
+                                    runCatching { NotesExport.copyAsImage(this@MainActivity, copy) }.getOrDefault(false)
+                                }
+                                snackbar.showSnackbar(
+                                    if (ok) "Seiten als Bild kopiert – in Samsung Notes lange tippen und „Einfügen“ wählen"
+                                    else "Kopieren nicht möglich",
+                                )
                             }
                         }
 
@@ -82,6 +129,13 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+
+                // Datei aus „Öffnen mit“/„Teilen“ (auch wenn die App schon läuft) als neue Notiz übernehmen
+                androidx.compose.runtime.LaunchedEffect(pendingImport) {
+                    val uri = pendingImport ?: return@LaunchedEffect
+                    pendingImport = null
+                    snackbar.showSnackbar(vm.importSdocx(uri))
                 }
 
                 SketchScreen(

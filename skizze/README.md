@@ -4,9 +4,9 @@ Zeichen- und Schreib-App für das **Galaxy Tab mit S Pen**, aufgebaut wie **Sams
 schreibst oder zeichnest, wird als **echte Stiftstriche** an Samsung Notes übergeben, nicht als Bild.
 Dort lässt es sich wie selbst Geschriebenes auswählen, kopieren, verschieben und radieren.
 
-| **Startseite: Notizen, Ordner, Cover** | |
+| **Startseite: Notizen, Ordner, Cover, Samsung-Datei öffnen** | **Einzelne Seiten an Samsung Notes** |
 |---|---|
-| ![Startseite](../docs/screenshots/skizze_startseite.png) | |
+| ![Startseite](../docs/screenshots/skizze_import.png) | ![Seiten](../docs/screenshots/skizze_seiten_weitergeben.png) |
 | **Werkzeugleiste wie Samsung Notes** | **Stift-Menü** |
 | ![Leiste](../docs/screenshots/skizze_tablet.png) | ![Stift](../docs/screenshots/skizze_stift.png) |
 | **Formen, Pfeile, Koordinatensystem, bearbeitbarer Graph** | **Auswahl: Breite und Höhe einzeln ändern** |
@@ -29,7 +29,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.13.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.14.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -46,6 +46,8 @@ Wie in Samsung Notes startet die App mit der **Übersicht aller Notizen**:
 - Im Editor führt der Pfeil oben links (oder die Zurück-Taste) zur Übersicht; den Notiznamen oben antippen
   benennt die Notiz um. Der Name wird auch der Titel in Samsung Notes.
 - Die bisherige Skizze wird beim ersten Start als „Meine Skizze“ übernommen.
+- **Samsung-Notes-Datei öffnen** (oben rechts) übernimmt eine `.sdocx`-Datei als neue, bearbeitbare Notiz
+  (siehe „Aus Samsung Notes übernehmen“).
 
 ## Aufbau
 
@@ -198,6 +200,8 @@ Seite (Lineal 30 cm mit mm-Skala, Geodreieck 16 cm mit cm-Skala und Winkelskala)
   man sie dort mit einem Griff auswählen oder löschen kann. Punktraster und Checkliste lassen sich so nicht
   übertragen. Samsungs eigene Vorlagen kann die Datei nicht setzen.
 - Hoch- oder Querformat. Beim Wechsel bleibt jedes Element auf seiner Seite.
+- **Einzelne Seiten weitergeben:** In der Seitenleiste eine oder mehrere Seiten wählen. Dann erscheinen
+  **„Seite an Samsung Notes“** (nur diese Seiten als eigene Notiz) und **„Als Bild kopieren“**.
 
 ## Einstellungen
 
@@ -262,6 +266,25 @@ verhält sie sich nicht anders, lass den Schalter aus.
 
 Die Kontrollpunkte gibt es nur in dieser App. In Samsung Notes sind Formen Striche.
 
+## Aus Samsung Notes übernehmen
+
+Samsung-Notes-Dateien (`.sdocx`) lassen sich hier öffnen und weiterbearbeiten:
+
+- In Samsung Notes die Notiz **teilen** → „Samsung Notes-Datei“ → **Skizzenblock** wählen, oder
+- eine `.sdocx` in „Eigene Dateien“ mit **„Öffnen mit“ → Skizzenblock** öffnen, oder
+- auf der Startseite **„Samsung-Notes-Datei öffnen“** antippen und die Datei wählen.
+
+Daraus wird eine neue Notiz (Name = Dateiname). Jede Samsung-Seite wird eine Seite, die Seitenbreite wird
+auf die App umgerechnet. Übernommen werden die **handschriftlichen Striche**: Stift → Kugelschreiber,
+Bleistift → Bleistift, Textmarker → Textmarker, Pinsel/Füller mit Druck → Füller, jeweils mit Farbe und
+Breite. Das Papier wird aus dem Namen von Samsungs Papier-Datei geraten (z. B. kariert). **Nicht**
+übernommen werden getippter Text, Bilder, PDFs, Sprachaufnahmen und Samsungs eigene Formen.
+
+**Kopieren und in Samsung Notes einfügen:** Samsung Notes kopiert seine eigenen Striche in einem internen,
+nicht dokumentierten Format. Von anderen Apps nimmt es (soweit bekannt) nur Bilder und Text an. Darum geht als bearbeitbare Striche nur der Weg über die Datei („In Samsung Notes öffnen“ bzw. „Seite an
+Samsung Notes“). Dort per Lasso auswählen, kopieren und in die Ziel-Notiz einfügen. „Als Bild kopieren“
+fügt die Seiten direkt ein, aber als Bild.
+
 ## Grenzen
 
 - **Nicht auf einem echten Gerät getestet.** Geprüft wurde mit automatisierten Tests: Dateiformat und
@@ -276,6 +299,9 @@ Die Kontrollpunkte gibt es nur in dieser App. In Samsung Notes sind Formen Stric
   wurde nur der normale Weg geprüft. Bei Problemen in den Einstellungen ausschalten.
 - Die Symbole sind eigene, im Stil von Samsung Notes gezeichnet. Samsungs Grafiken dürfen nicht
   verwendet werden.
+- **Import aus Samsung Notes** wurde nur mit selbst erzeugten Dateien und zwei echten Samsung-Dateien
+  **ohne** Handschrift geprüft. Wie zuverlässig echte Handschrift aus Samsung Notes (andere Stifte, ältere
+  Dateiversionen) gelesen wird, ist offen. Unbekannte Inhalte werden übersprungen statt abzustürzen.
 - Tastatur-Text, Bilder und KI-Funktionen von Samsung Notes gibt es nicht. Sie wären durchgestrichen
   bzw. lassen sich nicht als Striche übertragen.
 - Keine Berechtigungen, kein Internet. Die Handschrifterkennung wurde entfernt.

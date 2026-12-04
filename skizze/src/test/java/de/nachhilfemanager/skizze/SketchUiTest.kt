@@ -1052,6 +1052,60 @@ class SketchUiTest {
         }
     }
 
+    /** Samsung-Notes-Datei importieren (Rundlauf) und einzelne Seiten weitergeben. */
+    @Test
+    fun importSdocxAndSendSinglePages() {
+        val (scenario, view, vm) = launch()
+        scenario.use {
+            // Zwei Seiten beschreiben
+            scenario.step { pen(view, wobblyLine(100f, 200f, 400f, 210f)) }
+            scenario.step { vm.addPageAfter(0) }
+            val top1 = vm.document.pageTop(1)
+            scenario.step { pen(view, circle(300f, top1 + 300f, 60f)) }
+            assertEquals(2, vm.document.items.size)
+            // Nur Seite 2: eine Seite, Kreis rutscht nach oben
+            val only2 = vm.pagesCopy(setOf(1))
+            assertEquals(1, only2.pageCount)
+            assertEquals(1, only2.items.size)
+            assertEquals(0, only2.pageOf(only2.items.single()))
+            assertTrue(vm.pagesEmpty(emptySet()))
+            // In der Seitenleiste erscheint nach Antippen die Weitergabe
+            scenario.step { vm.togglePageBar() }
+            compose.onNodeWithContentDescription("Seite 2").performClick(); settle(6)
+            compose.onNodeWithContentDescription("Seite an Samsung Notes").assertExists()
+            compose.onNodeWithContentDescription("Als Bild kopieren").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/42_seiten_weitergeben.png")
+            scenario.step { vm.togglePageBar(); vm.clearPageSelection() }
+
+            // Export der ganzen Notiz wieder einlesen → neue Notiz mit denselben Strichen
+            val bytes = NotesExport.buildSdocx(vm.exportCopy(), "Rundlauf")
+            val file = File(ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir, "Rundlauf.sdocx").apply { writeBytes(bytes) }
+            val before = vm.currentNoteId
+            var message = ""
+            scenario.onActivity { kotlinx.coroutines.runBlocking { message = vm.importSdocx(android.net.Uri.fromFile(file)) } }
+            settle(6)
+            assertTrue(message, message.contains("importiert"))
+            assertTrue(vm.currentNoteId != before)
+            assertEquals("Rundlauf", vm.currentNote?.title)
+            assertEquals(2, vm.document.pageCount)
+            assertTrue(vm.document.items.all { it is InkItem })
+            assertEquals(setOf(0, 1), vm.document.items.map { vm.document.pageOf(it) }.toSet())
+            compose.onRoot().captureRoboImage("build/screens/43_import.png")
+            // Startseite zeigt den Import-Knopf
+            scenario.step { vm.openLibrary() }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400)); settle(6)
+            compose.onNodeWithContentDescription("Samsung-Notes-Datei öffnen").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/44_startseite_import.png")
+            // Kaputte Datei: freundliche Meldung, keine neue Notiz
+            val count = vm.notes.size
+            val bad = File(file.parentFile, "kaputt.sdocx").apply { writeBytes("nichts".toByteArray()) }
+            scenario.onActivity { kotlinx.coroutines.runBlocking { message = vm.importSdocx(android.net.Uri.fromFile(bad)) } }
+            assertTrue(message, message.startsWith("Datei konnte nicht geöffnet werden"))
+            assertEquals(count, vm.notes.size)
+            scenario.step { vm.closeLibrary() }
+        }
+    }
+
     /** Zwei Testnotizen für das Tablet: normale Striche und mit „Samsung-Form“-Markierung (experimentell). */
     @Test
     fun writeSampleNotes() {

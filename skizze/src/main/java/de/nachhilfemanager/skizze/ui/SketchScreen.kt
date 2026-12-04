@@ -147,6 +147,10 @@ interface SketchActions {
     fun openInNotes()
     fun copyImage()
     fun share()
+    /** Nur die Seiten [pages] als eigene Notiz in Samsung Notes öffnen. */
+    fun openPagesInNotes(pages: Set<Int>) {}
+    /** Nur die Seiten [pages] als Bild in die Zwischenablage. */
+    fun copyPagesImage(pages: Set<Int>) {}
 }
 
 /** Dialoge, die die Aktivität nach einem Export anzeigen lässt. */
@@ -180,6 +184,10 @@ fun SketchScreen(
         if (uri != null) uiScope.launch {
             if (!vm.importTemplate(uri)) snackbar.showSnackbar("Diese Datei lässt sich nicht als Vorlage öffnen")
         }
+    }
+    // Samsung-Notes-Datei (.sdocx) als neue Notiz öffnen
+    val pickSdocx = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) uiScope.launch { snackbar.showSnackbar(vm.importSdocx(uri)) }
     }
     var presetIndex by remember { mutableStateOf(0) }
     // Was die Einstellungsleiste zeigt (Werkzeug oder Lineal)
@@ -362,6 +370,8 @@ fun SketchScreen(
                         onTemplate = { x -> anchors[Panel.PAGE] = x; openPanel = if (openPanel == Panel.PAGE) null else Panel.PAGE },
                         onDelete = { k -> openPanel = null; if (vm.itemsOnPage(k) > 0) confirmDeletePage = k else vm.deletePage(k) },
                         onClose = vm::togglePageBar,
+                        onSendPages = { actions.openPagesInNotes(it) },
+                        onCopyPages = { actions.copyPagesImage(it) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Start)),
                     )
                     Box(Modifier.width(0.5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
@@ -464,7 +474,7 @@ fun SketchScreen(
                     }
                 }
 
-                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+                if (!vm.showLibrary) SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
             }
             }
         }
@@ -628,7 +638,10 @@ fun SketchScreen(
             enter = fadeIn(tween(ONE_UI_SHORT)) + scaleIn(tween(ONE_UI_MEDIUM, easing = OneUiEasing), initialScale = 0.96f),
             exit = fadeOut(tween(ONE_UI_SHORT)) + scaleOut(tween(ONE_UI_MEDIUM, easing = OneUiEasing), targetScale = 1.04f),
         ) {
-            NotesHome(vm)
+            Box(Modifier.fillMaxSize()) {
+                NotesHome(vm, onImport = { pickSdocx.launch(arrayOf("*/*")) })
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+            }
         }
         // Zurück-Taste im Editor führt zur Notizübersicht
         androidx.activity.compose.BackHandler(enabled = !vm.showLibrary && !showSettings) { openPanel = null; vm.openLibrary() }
