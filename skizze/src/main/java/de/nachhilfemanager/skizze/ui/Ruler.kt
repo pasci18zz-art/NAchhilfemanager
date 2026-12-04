@@ -141,7 +141,7 @@ class Ruler {
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val badge = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    fun draw(canvas: Canvas, sx: (Float) -> Float, sy: (Float) -> Float, scale: Float, density: Float, dark: Boolean, active: Boolean) {
+    fun draw(canvas: Canvas, sx: (Float) -> Float, sy: (Float) -> Float, scale: Float, density: Float, dark: Boolean, active: Boolean, locked: Boolean = false) {
         if (kind == RulerKind.NONE) return
         val poly = localPolygon()
         val path = Path()
@@ -220,10 +220,18 @@ class Ruler {
             }
             RulerKind.NONE -> Unit
         }
-        // Mittelpunkt (Dreh-Hinweis)
-        val (mx, my) = toWorld(0f, if (kind == RulerKind.SET_SQUARE) -MM * 0.01f else 0f)
+        // Mittelpunkt (Dreh-Hinweis) bzw. Schloss, wenn gesperrt
+        val (mx, my) = toWorld(0f, if (kind == RulerKind.SET_SQUARE) -MM * 12f else MM * 7f)
         badge.color = outline.color
-        canvas.drawCircle(sx(mx), sy(my), 2.2f * density, badge)
+        if (locked) {
+            val x = sx(mx); val y = sy(my); val d = density
+            tick.color = ink; tick.strokeWidth = 1.6f * d
+            canvas.drawRoundRect(x - 6f * d, y - 2f * d, x + 6f * d, y + 7f * d, 2f * d, 2f * d, badge)
+            canvas.drawArc(x - 4f * d, y - 8f * d, x + 4f * d, y + 2f * d, 180f, 180f, false, tick)
+        } else {
+            val (cx0, cy0) = toWorld(0f, if (kind == RulerKind.SET_SQUARE) -MM * 0.01f else 0f)
+            canvas.drawCircle(sx(cx0), sy(cy0), 2.2f * density, badge)
+        }
     }
 
     companion object {

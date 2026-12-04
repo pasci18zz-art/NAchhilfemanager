@@ -276,7 +276,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
                 (0 until copy.pageCount).associateWith { k ->
                     val top = copy.pageTop(k)
                     val items = copy.itemsOnPage(k)
-                    runCatching { NotesExport.renderItems(items, floatArrayOf(0f, top, w, top + h), maxSide = 260, transparent = true) }.getOrNull()
+                    runCatching { NotesExport.renderItems(items, floatArrayOf(0f, top, w, top + h), maxSide = 720, transparent = true) }.getOrNull()
                 }
             }
             pageThumbs = map.filterValues { it != null }.mapValues { it.value!! }
@@ -427,6 +427,7 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun setHoverPreview(v: Boolean) = update(config.copy(hoverPreview = v))
     fun setPenPopup(v: Boolean) = update(config.copy(penPopup = v))
     fun setRuler(k: RulerKind) = update(config.copy(ruler = k))
+    fun setRulerLocked(v: Boolean) = update(config.copy(rulerLocked = v))
 
     /** Pipette: das nächste Antippen auf der Seite übernimmt die Farbe für das aktive Werkzeug. */
     fun startColorPick() = update(config.copy(pickColor = true, readMode = false))

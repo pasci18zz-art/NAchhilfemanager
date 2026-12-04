@@ -322,7 +322,7 @@ class SketchUiTest {
             compose.onNodeWithTag("menue_stift").assertExists()
             compose.onRoot().captureRoboImage("build/screens/07_menue_stift.png")
             // Stifte sind ein Untermenü: erst „Stiftart wählen“, dann in der Liste den Stift
-            compose.onNodeWithContentDescription("Stiftart wählen").performClick(); settle(6)
+            // Stiftarten stehen direkt in der Einstellungsleiste unter der Werkzeugleiste
             compose.onNodeWithContentDescription("Bleistift").performClick(); settle(6)
             assertEquals(PenType.BLEISTIFT, vm.config.penType)
 
@@ -495,7 +495,7 @@ class SketchUiTest {
             val line = vm.document.items.single() as ShapeItem
             val ex = line.pts[2]; val ey = line.pts[3]
             // „V“ an das rechte Ende zeichnen und halten → Pfeilspitze
-            scenario.step { pen(view, listOf((ex - 14f) to (ey - 12f), (ex - 7f) to (ey - 6f), ex to ey, (ex - 7f) to (ey + 6f), (ex - 14f) to (ey + 12f)), hold = true) }
+            scenario.step { pen(view, listOf((ex - 26f) to (ey - 22f), (ex - 13f) to (ey - 11f), ex to ey, (ex - 13f) to (ey + 11f), (ex - 26f) to (ey + 22f)), hold = true) }
             assertEquals(1, vm.document.items.size)
             assertTrue((vm.document.items.single() as ShapeItem).arrowEnd)
             // Formen automatisch korrigieren: Kreis ohne Halten
@@ -537,10 +537,25 @@ class SketchUiTest {
             scenario.step { pen(view, (0..10).map { (140f + it * 20f) to (160f + it * 12f) }) }
             scenario.step { vm.selectTool(Tool.PEN) }
             compose.onRoot().captureRoboImage("build/screens/15_leiste.png")
-            compose.onNodeWithContentDescription("Schrift-Assistent").performClick(); settle()
+            // Weitere Werkzeuge liegen hinter dem ⊕
+            compose.onNodeWithTag("mehrWerkzeuge").performClick(); settle(6)
+            compose.onNodeWithTag("menue_mehr_werkzeuge").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/16_mehr_werkzeuge.png")
+            compose.onNodeWithContentDescription("Schrift-Assistent").performClick(); settle(6)
             compose.onNodeWithTag("menue_assistent").assertExists()
             compose.onRoot().captureRoboImage("build/screens/16_menue_assistent.png")
-            compose.onNodeWithContentDescription("Schrift-Assistent").performClick(); settle()
+            compose.onNodeWithTag("mehrWerkzeuge").performClick(); settle(6)
+            compose.onNodeWithTag("mehrWerkzeuge").performClick(); settle(6)
+            // Lineal: Einstellungsleiste mit Wechsel und Sperre
+            compose.onNodeWithContentDescription("Lineal").performClick(); settle(6)
+            compose.onNodeWithTag("linealWechsel").assertExists()
+            compose.onNodeWithContentDescription("Position sperren").performClick(); settle(4)
+            assertTrue(vm.config.rulerLocked)
+            compose.onNodeWithContentDescription("Geodreieck").performClick(); settle(4)
+            assertEquals(de.nachhilfemanager.skizze.ui.RulerKind.SET_SQUARE, vm.config.ruler)
+            compose.onRoot().captureRoboImage("build/screens/37_lineal_leiste.png")
+            compose.onNodeWithContentDescription("Ausblenden").performClick(); settle(4)
+            scenario.step { vm.setRulerLocked(false) }
             compose.onNodeWithContentDescription("Mehr").performClick(); settle()
             compose.onRoot().captureRoboImage("build/screens/17_menue_mehr.png")
         }
@@ -724,10 +739,9 @@ class SketchUiTest {
             compose.onNodeWithTag("menue_farben").assertExists()
             compose.onRoot().captureRoboImage("build/screens/23_farben.png")
             compose.onNodeWithTag("farbMenue").performClick(); settle(6)
-            // Stufe 2 ist schon ausgewählt: nochmal antippen öffnet die Einstellung
-            compose.onNodeWithContentDescription("Strichstärke 2").performClick(); settle(6)
-            compose.onNodeWithTag("menue_staerke").assertExists()
-            compose.onRoot().captureRoboImage("build/screens/24_staerke.png")
+            // Einstellungsleiste mit Stiftarten, Farben, Größe und Stufen
+            compose.onNodeWithTag("menue_stift").assertExists()
+            compose.onRoot().captureRoboImage("build/screens/24_einstellungsleiste.png")
         }
     }
 

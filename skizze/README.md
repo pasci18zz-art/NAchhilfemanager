@@ -27,7 +27,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.10.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.11.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -41,19 +41,23 @@ kopieren, Teilen, Einfügen, Seite hinzufügen, Seitenvorlage, Mit Finger zeichn
 **Werkzeugleiste** oben (Standard) oder unten, umschaltbar in den Einstellungen. Unten öffnen sich die
 Werkzeug-Menüs nach oben.
 
-**Werkzeugleiste:**
+**Werkzeugleiste** (schlicht): Stift · Textmarker · Radierer · Auswahl · Formen | Rückgängig · Wiederholen |
+Objekte · Notizzettel · Lineal · **⊕ Weitere Werkzeuge** (Schrift-Assistent, Schreibfeld, Laserpointer,
+Zoom-Sperre).
 
-| Gruppe | Inhalt |
+**Einstellungsleiste darunter** (fest, keine herunterklappenden Menüs mehr): zeigt immer die Einstellungen des
+gewählten Werkzeugs und gleitet beim Wechsel weich über.
+
+| Werkzeug | Einstellungsleiste |
 |---|---|
-| Werkzeuge | Stift · Textmarker · Radierer · Auswahl · **Formen** |
-| Farben | **vier feste Farben**, die du selbst festlegst (ausgewählte Farbe nochmal antippen oder lange drücken), dazu das **Farb-Menü**: Reiter „Farbfelder“ (drei Farbsätze zum Wischen) und „Spektrum“, aktuelle Farbe mit Farbcode, „Speichern“ für eigene Farben, Pipette |
-| Stärken | **drei feste Stärken**; die ausgewählte nochmal antippen stellt sie ein (0–100), der Wert bleibt gespeichert |
-| Verlauf | Rückgängig · Wiederholen |
-| Zusatz | **Schrift-Assistent (A)** · **Schreibfeld** · **Laserpointer** · **Zoom-Sperre** |
+| Stift | Stiftarten (der gewählte Stift steht höher) · vier feste Farben + Farb-Menü · Größe 0–100 · drei Stufen (lange drücken = aktuelle Größe festlegen) · Favoriten mit Stern |
+| Textmarker | Farben · Größe · Deckkraft · „Gerade Linien“ |
+| Radierer | Strich/Bereich · Größe · „Nur Textmarker“ · „Formen auch“ · Alles löschen |
+| Auswahl | Lasso/Rechteck · Alles auswählen · Einfügen |
+| Formen | alle Formen · Farben · Linienstärke · Füllung |
+| Lineal | Lineal ↔ Geodreieck (antippen oder wischen) · **Position sperren** · In die Mitte · Ausblenden |
 
-**Ein Werkzeug nochmal antippen** (oder lange drücken) öffnet seine Einstellungen, wie in Samsung Notes.
-Die Menüs wachsen mit einer kurzen Bewegung aus dem Werkzeug heraus (One-UI-Kurve: schnell an, sanft aus).
-Auswahl, Farbringe und Schalter wechseln ebenfalls weich.
+Die Leiste kann oben (Standard) oder unten stehen (Einstellungen).
 
 ## Werkzeuge
 

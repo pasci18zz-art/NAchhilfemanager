@@ -70,6 +70,8 @@ data class ToolConfig(
     val penPopup: Boolean = true,
     /** Lineal oder Geodreieck auf der Seite. */
     val ruler: RulerKind = RulerKind.NONE,
+    /** Lineal/Geodreieck festgehalten: Finger bewegen dann die Seite statt des Geräts. */
+    val rulerLocked: Boolean = false,
 )
 
 /** Was ausgewählt ist – für die Aktionsleiste über der Auswahl. Koordinaten in px der Zeichenfläche. */

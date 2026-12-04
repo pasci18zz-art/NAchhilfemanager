@@ -394,6 +394,12 @@ class SketchView(context: Context) : View(context) {
     }
 
     /** Fügt Elemente (z. B. aus der Zwischenablage) leicht versetzt ein und wählt sie aus. */
+    /** Lineal/Geodreieck gerade in die Mitte des sichtbaren Ausschnitts legen. */
+    fun centerRuler() {
+        ruler.cx = clampX(px(width / 2f)); ruler.cy = clampY(py(height / 2f)); ruler.angle = 0f
+        invalidate()
+    }
+
     /** Zu Seite [k] scrollen (Seitenleiste): Oberkante der Seite oben in den sichtbaren Bereich, sanft. */
     fun scrollToPage(k: Int) {
         if (width == 0) return
@@ -802,7 +808,7 @@ class SketchView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        ruler.draw(canvas, ::sx, ::sy, scale, density, darkSurroundings, mode == Mode.RULER)
+        ruler.draw(canvas, ::sx, ::sy, scale, density, darkSurroundings, mode == Mode.RULER, config.rulerLocked)
         drawSelectionDecor(canvas)
         if (mode == Mode.LASSO && lasso.size >= 4) drawLasso(canvas)
         if (mode == Mode.ERASE && eraserX >= 0) {
@@ -1402,7 +1408,7 @@ class SketchView(context: Context) : View(context) {
                 predictor?.record(e)
                 if (showAddPage && addPageRect().contains(e.x, e.y)) { mode = Mode.BUTTON; return true }
                 // Finger auf Lineal/Geodreieck: verschieben (1 Finger), drehen (2 Finger)
-                if (ruler.kind != RulerKind.NONE && !isStylus(e, 0) && ruler.contains(px(e.x), py(e.y))) {
+                if (ruler.kind != RulerKind.NONE && !config.rulerLocked && !isStylus(e, 0) && ruler.contains(px(e.x), py(e.y))) {
                     mode = Mode.RULER; rulerGesture(e); return true
                 }
                 if (!begin(e, 0)) {

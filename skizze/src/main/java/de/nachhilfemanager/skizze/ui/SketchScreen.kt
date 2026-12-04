@@ -147,7 +147,7 @@ interface SketchActions {
 enum class ExportDialog { NONE, NOTES_HINT, NOTES_FALLBACK }
 
 /** Was in einem Werkzeug-Pop-up angezeigt wird. */
-private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER, LIBRARY }
+private enum class Panel { PEN, HIGHLIGHTER, ERASER, SELECT, SHAPES, ASSIST, LASER, PAGE, PRESET, COLORS, RULER, LIBRARY, MORE, FILL }
 
 @Composable
 fun SketchScreen(
@@ -176,6 +176,9 @@ fun SketchScreen(
         }
     }
     var presetIndex by remember { mutableStateOf(0) }
+    // Was die Einstellungsleiste zeigt (Werkzeug oder Lineal)
+    var barFocus by remember { mutableStateOf(BarFocus.TOOL) }
+    if (vm.config.ruler == RulerKind.NONE && barFocus == BarFocus.RULER) barFocus = BarFocus.TOOL
     // Objekte-Bibliothek: Auswahl, die gespeichert werden soll / Objekt, das umbenannt wird
     var saveObjectFor by remember { mutableStateOf<List<de.nachhilfemanager.skizze.model.Item>?>(null) }
     var editObject by remember { mutableStateOf<de.nachhilfemanager.skizze.model.SavedObject?>(null) }
@@ -206,10 +209,11 @@ fun SketchScreen(
         Tool.SELECT -> Panel.SELECT; Tool.SHAPES -> Panel.SHAPES; Tool.LASER -> Panel.LASER
     }
 
-    /** Wie in Samsung Notes: Werkzeug antippen = auswählen, nochmal antippen = Einstellungen. */
+    /** Werkzeug antippen = auswählen; seine Einstellungen stehen immer in der Leiste darunter. */
     fun onTool(t: Tool) {
-        if (vm.config.tool == t) openPanel = if (openPanel == toolPanel(t)) null else toolPanel(t)
-        else { vm.selectTool(t); openPanel = null }
+        if (vm.config.tool != t) vm.selectTool(t)
+        barFocus = BarFocus.TOOL
+        openPanel = null
     }
 
     fun startPick() { openPanel = null; vm.startColorPick() }
@@ -249,23 +253,41 @@ fun SketchScreen(
             .onSizeChanged { rootSize = it },
     ) {
         val toolRow = @Composable { m: Modifier ->
+            Column(m) {
             ToolRow(
                 vm = vm,
                 openPanel = openPanel,
                 fullscreen = fullscreen,
                 onTool = ::onTool,
-                onLongTool = { t -> if (vm.config.tool != t) vm.selectTool(t); openPanel = toolPanel(t) },
+                onLongTool = ::onTool,
                 onAnchor = { p, x -> anchors[p] = x },
-                onAssist = { openPanel = if (openPanel == Panel.ASSIST) null else Panel.ASSIST },
+                onAssist = { openPanel = if (openPanel == Panel.MORE) null else Panel.MORE },
                 onEditPreset = { i -> presetIndex = i; openPanel = if (openPanel == Panel.PRESET && presetIndex == i) null else Panel.PRESET },
                 onEditSlot = { i -> slotIndex = i; openPanel = if (openPanel == Panel.COLORS && slotIndex == i) null else Panel.COLORS },
                 onColorMenu = { slotIndex = null; openPanel = if (openPanel == Panel.COLORS && slotIndex == null) null else Panel.COLORS },
-                onRuler = { openPanel = if (openPanel == Panel.RULER) null else Panel.RULER },
+                onRuler = {
+                    openPanel = null
+                    when {
+                        vm.config.ruler == RulerKind.NONE -> { vm.setRuler(RulerKind.RULER); barFocus = BarFocus.RULER }
+                        barFocus != BarFocus.RULER -> barFocus = BarFocus.RULER
+                        else -> barFocus = BarFocus.TOOL
+                    }
+                },
                 onLibrary = { openPanel = if (openPanel == Panel.LIBRARY) null else Panel.LIBRARY },
                 onSticky = ::newSticky,
                 onExitFullscreen = { fullscreen = false },
-                modifier = m,
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
+            ContextBar(
+                vm, barFocus,
+                onColorMenu = { slot, x -> slotIndex = slot; anchors[Panel.COLORS] = x; openPanel = if (openPanel == Panel.COLORS && slot == null) null else Panel.COLORS },
+                onFillMenu = { x -> anchors[Panel.FILL] = x; openPanel = if (openPanel == Panel.FILL) null else Panel.FILL },
+                onClearAll = { openPanel = null; confirmClear = true },
+                onSelectAll = { view?.selectAll() },
+                onPaste = { view?.paste(vm.clipboard) },
+                onCenterRuler = { view?.centerRuler() },
+            )
+            }
         }
         val barsAtBottom = vm.toolbarBottom && !vm.config.readMode
         Column(Modifier.fillMaxSize()) {
@@ -430,6 +452,8 @@ fun SketchScreen(
                 Panel.COLORS -> 392.dp
                 Panel.RULER -> 340.dp
                 Panel.LIBRARY -> 420.dp
+                Panel.MORE -> 320.dp
+                Panel.FILL -> 360.dp
             }
             val wPx = with(density) { panelWidth.toPx() }
             val margin = with(density) { 12.dp.toPx() }
@@ -472,6 +496,15 @@ fun SketchScreen(
                             Panel.PRESET -> PresetPanel(vm, presetIndex)
                             Panel.COLORS -> ColorsPanel(vm, slotIndex, onPick = ::startPick)
                             Panel.RULER -> RulerPanel(vm) { openPanel = null }
+                            Panel.MORE -> MoreToolsPanel(
+                                vm,
+                                onAssist = { openPanel = Panel.ASSIST },
+                                onDone = { openPanel = null },
+                            )
+                            Panel.FILL -> PanelCard(360.dp, Modifier.testTag("menue_fuellung")) {
+                                SectionLabel("Füllung (Rechteck, Ellipse, Dreieck, Raute)")
+                                FillChooser(vm.fillBase, vm.fillAlpha) { base, alpha -> vm.setFill(base, alpha) }
+                            }
                             Panel.LIBRARY -> LibraryPanel(
                                 vm,
                                 hasSelection = vm.selection != null,
@@ -506,7 +539,7 @@ fun SketchScreen(
                 visible = penPopupAt != null,
                 center = androidx.compose.ui.geometry.Offset(cx, cy),
                 onClose = { penPopupAt = null },
-                onPenSettings = { penPopupAt = null; if (vm.config.tool != Tool.PEN) vm.selectTool(Tool.PEN); openPanel = Panel.PEN },
+                onPenSettings = { penPopupAt = null; if (vm.config.tool != Tool.PEN) vm.selectTool(Tool.PEN); barFocus = BarFocus.TOOL },
                 onMoreColors = { penPopupAt = null; slotIndex = null; openPanel = Panel.COLORS },
             )
         }
@@ -807,7 +840,7 @@ private fun ToolRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(62.dp)
+                .height(56.dp)
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
@@ -829,87 +862,21 @@ private fun ToolRow(
                 shapesGlyph(Color(if (c.shapeFill != 0) c.shapeFill else c.shapeColor), ic)
             }
             ToolDivider()
-            // Vier feste Farben (vom Nutzer festgelegt). Ausgewählte Farbe nochmal antippen = Farbe ändern.
-            val current = when (c.tool) {
-                Tool.HIGHLIGHTER -> c.highlighterColor
-                Tool.SHAPES -> c.shapeColor
-                Tool.LASER -> c.laserColor
-                else -> c.penColor
-            }
-            val colorTool = c.tool != Tool.ERASER && c.tool != Tool.SELECT
-            vm.slots().forEachIndexed { i, col ->
-                val sel = colorTool && (col and 0xFFFFFF) == (current and 0xFFFFFF)
-                ColorDot(
-                    Color(col), selected = sel, index = i,
-                    onClick = {
-                        if (sel && c.tool != Tool.LASER) onEditSlot(i) else vm.quickColor(col)
-                    },
-                    onLongClick = { if (c.tool != Tool.LASER) { vm.quickColor(col); onEditSlot(i) } },
-                    onAnchor = { onAnchor(Panel.COLORS, it) },
-                )
-            }
-            // Fünfte Stelle: Dropdown mit allen Farben
-            val menuX = remember { floatArrayOf(0f) }
-            Box(
-                Modifier
-                    .padding(horizontal = 3.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (openPanel == Panel.COLORS) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-                    .onGloballyPositioned { menuX[0] = it.positionInRoot().x + it.size.width / 2f }
-                    .clickable(role = Role.Button) { onAnchor(Panel.COLORS, menuX[0]); onColorMenu() }
-                    .semantics { contentDescription = "Mehr Farben" }
-                    .testTag("farbMenue"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier.size(26.dp).clip(CircleShape).background(
-                        androidx.compose.ui.graphics.Brush.sweepGradient(
-                            listOf(Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red),
-                        ),
-                    ),
-                )
-                Box(Modifier.size(13.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurface)
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            // Drei Strichstärken (fest, vom Nutzer einstellbar: ausgewählte nochmal antippen)
-            val presets = vm.sizePresets()
-            val size = vm.currentSize()
-            presets.forEachIndexed { i, st ->
-                val sel = colorTool && kotlin.math.abs(st - size) < 0.01f
-                ThicknessLine(
-                    i, selected = sel,
-                    onClick = { if (sel) onEditPreset(i) else vm.quickSize(st) },
-                    onLongClick = { vm.quickSize(st); onEditPreset(i) },
-                    onAnchor = { onAnchor(Panel.PRESET, it) },
-                )
-            }
-            Spacer(Modifier.width(14.dp))
             BarIcon("Rückgängig", enabled = vm.canUndo, onClick = vm::undo) { undoGlyph(if (vm.canUndo) ic else muted) }
             BarIcon("Wiederholen", enabled = vm.canRedo, onClick = vm::redo) { redoGlyph(if (vm.canRedo) ic else muted) }
             Spacer(Modifier.width(14.dp))
-            // Zusatzwerkzeuge (Samsung-Notes-Stil)
-            BarIcon("Schrift-Assistent", active = openPanel == Panel.ASSIST, modifier = anchorMod(Panel.ASSIST), onClick = onAssist) {
-                assistGlyph(Color(0xFFD7F1F3), Color(0xFF1C9AA6))
-            }
+            // Zusatzwerkzeuge: die drei häufigsten direkt, der Rest im ⊕
             BarIcon("Objekte", active = openPanel == Panel.LIBRARY, modifier = anchorMod(Panel.LIBRARY).testTag("objekte"), onClick = onLibrary) {
                 objectsGlyph(ic, Color(0xFFFFC94D))
             }
             BarIcon("Notizzettel", modifier = Modifier.testTag("notizzettel"), onClick = onSticky) {
                 stickyGlyph(ic, Color(0xFFFFE27A))
             }
-            BarIcon(
-                "Lineal", active = c.ruler != RulerKind.NONE || openPanel == Panel.RULER, modifier = anchorMod(Panel.RULER),
-                onClick = onRuler,
-            ) { if (c.ruler == RulerKind.SET_SQUARE) setSquareGlyph(ic) else rulerGlyph(ic) }
-            BarIcon("Schreibfeld", active = c.padActive, onClick = { vm.setPadActive(!c.padActive) }) { padGlyph(ic) }
-            ToolButton(Tool.LASER, "Laserpointer", c.tool == Tool.LASER, openPanel == Panel.LASER, { onTool(Tool.LASER) }, { onLongTool(Tool.LASER) }, anchorMod(Panel.LASER)) {
-                laserGlyph(Color(c.laserColor), ic)
+            BarIcon("Lineal", active = c.ruler != RulerKind.NONE, onClick = onRuler) {
+                if (c.ruler == RulerKind.SET_SQUARE) setSquareGlyph(ic) else rulerGlyph(ic)
             }
-            BarIcon(if (c.zoomLocked) "Zoom entsperren" else "Zoom sperren", active = c.zoomLocked, onClick = vm::toggleZoomLock) {
-                zoomLockGlyph(ic, c.zoomLocked)
+            BarIcon("Mehr Werkzeuge", active = openPanel == Panel.MORE, modifier = anchorMod(Panel.MORE).testTag("mehrWerkzeuge"), onClick = onAssist) {
+                moreToolsGlyph(ic)
             }
             if (fullscreen) {
                 ToolDivider()

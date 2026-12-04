@@ -1008,6 +1008,37 @@ fun RulerPanel(vm: SketchViewModel, onDone: () -> Unit) {
     }
 }
 
+/** ⊕ Weitere Werkzeuge: Kacheln mit Namen (Schrift-Assistent, Schreibfeld, Laserpointer, Zoom-Sperre). */
+@Composable
+fun MoreToolsPanel(vm: SketchViewModel, onAssist: () -> Unit, onDone: () -> Unit) {
+    val c = vm.config
+    val ic = MaterialTheme.colorScheme.onSurface
+    PanelCard(320.dp, Modifier.testTag("menue_mehr_werkzeuge")) {
+        Text("Weitere Werkzeuge", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            ToolTile("Schrift-Assistent", false, onAssist) { assistGlyph(Color(0xFFD7F1F3), Color(0xFF1C9AA6)) }
+            ToolTile("Schreibfeld", c.padActive, { vm.setPadActive(!c.padActive); onDone() }) { padGlyph(ic) }
+            ToolTile("Laserpointer", c.tool == Tool.LASER, { vm.selectTool(if (c.tool == Tool.LASER) Tool.PEN else Tool.LASER); onDone() }) { laserGlyph(Color(c.laserColor), ic) }
+            ToolTile(if (c.zoomLocked) "Zoom frei" else "Zoom-Sperre", c.zoomLocked, { vm.toggleZoomLock(); onDone() }) { zoomLockGlyph(ic, c.zoomLocked) }
+        }
+    }
+}
+
+@Composable
+private fun ToolTile(label: String, active: Boolean, onClick: () -> Unit, glyph: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) {
+    val bg by animateColorAsState(
+        if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant, tween(ONE_UI_SHORT), label = "kachel",
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(66.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }.padding(vertical = 4.dp),
+    ) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(bg), contentAlignment = Alignment.Center) { Glyph(26.dp, glyph) }
+        Text(label, fontSize = 11.sp, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
 /** Kleine Farbreihe für die Auswahl-Aktionsleiste. */
 @Composable
 fun ColorRow(colors: List<Int>, onColor: (Int) -> Unit) {

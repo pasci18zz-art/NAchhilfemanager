@@ -401,3 +401,11 @@ fun DrawScope.stickyGlyph(c: Color, paper: Color) {
     drawLine(c, Offset(7.5f, 9f), Offset(16.5f, 9f), strokeWidth = 1.3f, cap = StrokeCap.Round)
     drawLine(c, Offset(7.5f, 12.5f), Offset(12.5f, 12.5f), strokeWidth = 1.3f, cap = StrokeCap.Round)
 }
+
+/** ⊕ für weitere Werkzeuge. */
+fun DrawScope.moreToolsGlyph(c: Color) {
+    val st = Stroke(SW, cap = StrokeCap.Round)
+    drawCircle(c, 9f, Offset(12f, 12f), style = st)
+    drawLine(c, Offset(12f, 8f), Offset(12f, 16f), strokeWidth = SW, cap = StrokeCap.Round)
+    drawLine(c, Offset(8f, 12f), Offset(16f, 12f), strokeWidth = SW, cap = StrokeCap.Round)
+}

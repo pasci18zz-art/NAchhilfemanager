@@ -22,8 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,8 +74,8 @@ fun PageSidebar(
 ) {
     val sel = vm.selectedPages
     val single = sel.singleOrNull()
-    val listState = rememberLazyListState()
-    Surface(color = MaterialTheme.colorScheme.surface, modifier = modifier.width(196.dp).fillMaxHeight().testTag("seitenleiste")) {
+    val gridState = rememberLazyGridState()
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = modifier.width(300.dp).fillMaxHeight().testTag("seitenleiste")) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -86,11 +87,14 @@ fun PageSidebar(
                 }
                 SideIcon(Icons.Rounded.Close, "Seitenleiste schließen", true, onClose)
             }
-            LazyColumn(
-                state = listState,
+            // Zwei Seiten nebeneinander
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(vm.pageCount) { k -> PageThumb(vm, k, k in sel, onClick = { vm.selectPage(k); onGoTo(k) }, onLongClick = { vm.selectPage(k, add = true) }) }
             }
