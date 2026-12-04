@@ -288,6 +288,19 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             onSuccess = { r ->
                 r.document.changeStyle(PageStyle.entries.getOrElse(prefs.getInt("seitenstil", 0)) { PageStyle.PAGES })
                 val title = name?.removeSuffix(".sdocx")?.removeSuffix(".SDOCX")?.trim()?.takeIf { it.isNotEmpty() } ?: "Importierte Notiz"
+                // Samsungs Papier (PDF/Bild) als eigene Vorlage aller Seiten – so sieht es aus wie dort
+                val paper = r.paper
+                if (paper != null && r.paperName != null) {
+                    val file = File(templateDir, "vorlage_${System.currentTimeMillis()}.png")
+                    val ok = withContext(Dispatchers.IO) {
+                        runCatching { TemplateImport.importBytes(app, r.paperName, paper, file, r.document.format) }.getOrDefault(false)
+                    }
+                    if (ok) {
+                        for (k in r.document.templates.indices) r.document.templates[k] = r.document.templates[k].copy(custom = file.name)
+                        customTemplates = listTemplates()
+                        withContext(Dispatchers.IO) { TemplateImport.thumbnail(file) }?.let { templateThumbs = templateThumbs + (file.name to it) }
+                    }
+                }
                 val n = store.create(title, libraryFolder, r.document)
                 notes = store.notes()
                 openNote(n.id)
@@ -492,20 +505,51 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
         private set
     private var thumbJob: Job? = null
 
+    /** Zuletzt gezeichnete Elemente je Seite – unveränderte Seiten behalten ihr Vorschaubild. */
+    private var thumbItems: List<List<Item>> = emptyList()
+    private var thumbWidth = 0
+    /** Seite je Element (Berechnung der Umrisse ist bei vielen Strichen teuer). */
+    private val pageOfCache = java.util.IdentityHashMap<Item, Int>()
+    private var pageOfKey = Triple(0f, 0f, 0)
+
+    private fun pageBuckets(doc: SketchDocument): List<List<Item>> {
+        val key = Triple(doc.format.height.toFloat(), doc.gap, doc.pageCount)
+        if (key != pageOfKey) { pageOfCache.clear(); pageOfKey = key }
+        val present = java.util.IdentityHashMap<Item, Boolean>()
+        val buckets = List(doc.pageCount) { ArrayList<Item>() }
+        for (item in doc.items) {
+            present[item] = true
+            val k = pageOfCache.getOrPut(item) { doc.pageOf(item) }.coerceIn(0, doc.pageCount - 1)
+            buckets[k] += item
+        }
+        pageOfCache.keys.retainAll { present.containsKey(it) }
+        return buckets
+    }
+
     fun refreshPageThumbs() {
         if (!showPageBar) return
         thumbJob?.cancel()
         val copy = exportCopy()
+        val buckets = pageBuckets(copy)
         thumbJob = viewModelScope.launch {
             delay(250)
             val w = copy.format.width.toFloat(); val h = copy.format.height.toFloat()
+            val old = pageThumbs
+            val oldItems = if (thumbWidth == copy.format.width) thumbItems else emptyList()
             val map = withContext(Dispatchers.Default) {
                 (0 until copy.pageCount).associateWith { k ->
-                    val top = copy.pageTop(k)
-                    val items = copy.itemsOnPage(k)
-                    runCatching { NotesExport.renderItems(items, floatArrayOf(0f, top, w, top + h), maxSide = 720, transparent = true) }.getOrNull()
+                    val items = buckets[k]
+                    val prev = oldItems.getOrNull(k)
+                    if (prev != null && prev.size == items.size && items.indices.all { prev[it] === items[it] } && (old.containsKey(k) || items.isEmpty())) {
+                        old[k]
+                    } else {
+                        val top = copy.pageTop(k)
+                        runCatching { NotesExport.renderItems(items, floatArrayOf(0f, top, w, top + h), maxSide = 720, transparent = true) }.getOrNull()
+                    }
                 }
             }
+            thumbItems = buckets
+            thumbWidth = copy.format.width
             pageThumbs = map.filterValues { it != null }.mapValues { it.value!! }
         }
     }
@@ -539,9 +583,16 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
     fun selectColorSet(i: Int) { colorSet = i.coerceIn(0, COLOR_SETS.size - 1); prefs.edit().putInt("farbsatz", colorSet).apply() }
 
     /** Endlosseite: wird unten weitergeschrieben, wächst die Seite mit (wie in Samsung Notes). */
+    private val bottomCache = java.util.IdentityHashMap<Item, Float>()
+
     private fun extendEndless() {
         if (document.pageStyle != PageStyle.ENDLESS) return
-        val bottom = document.items.maxOfOrNull { ItemRender.bounds(ItemRender.strokes(it))[3] } ?: return
+        val present = java.util.IdentityHashMap<Item, Boolean>()
+        val bottom = document.items.maxOfOrNull { item ->
+            present[item] = true
+            bottomCache.getOrPut(item) { ItemRender.bounds(ItemRender.strokes(item))[3] }
+        } ?: return
+        bottomCache.keys.retainAll { present.containsKey(it) }
         while (document.pageCount < SketchDocument.MAX_PAGES && bottom > document.sheetHeight - document.pageHeight * 0.3f) {
             document.pageCount++
         }
@@ -1083,6 +1134,18 @@ class SketchViewModel(app: Application) : AndroidViewModel(app) {
             document.format, items, order.size.coerceAtLeast(1), document.pageStyle,
             order.map { document.templateOf(it) }.toMutableList(),
         )
+    }
+
+    /** Seiten [pages] (null = alle) als PNG in die Galerie; Anzahl der gespeicherten Bilder. */
+    suspend fun savePagesAsImages(pages: Collection<Int>?): Int {
+        val copy = exportCopy()
+        val list = pages?.toList() ?: (0 until copy.pageCount).filter { copy.itemsOnPage(it).isNotEmpty() }
+        val title = currentNote?.title ?: "Skizze"
+        val color = pageColor
+        val templates = templateBitmaps
+        return withContext(Dispatchers.Default) {
+            NotesExport.savePagesAsImages(getApplication(), copy, list, title, color, templates)
+        }
     }
 
     /** Sind auf den Seiten [pages] Elemente? */

@@ -151,6 +151,8 @@ interface SketchActions {
     fun openPagesInNotes(pages: Set<Int>) {}
     /** Nur die Seiten [pages] als Bild in die Zwischenablage. */
     fun copyPagesImage(pages: Set<Int>) {}
+    /** Seiten als PNG in die Galerie (null = alle Seiten). */
+    fun savePagesImages(pages: Set<Int>?) {}
 }
 
 /** Dialoge, die die Aktivität nach einem Export anzeigen lässt. */
@@ -280,22 +282,8 @@ fun SketchScreen(
             .background(MaterialTheme.colorScheme.background)
             .onSizeChanged { rootSize = it },
     ) {
-        val toolRow = @Composable { m: Modifier ->
-            Column(m, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassPill(
-                Modifier
-                    .onGloballyPositioned { glassBounds[0] = it.boundsInRoot() }
-                    .longPressDrag(
-                        onStart = { draggingBar = true; openPanel = null; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
-                        onDrag = { d -> barPos = barPos + d },
-                        onEnd = {
-                            draggingBar = false
-                            if (rootSize.width > 0) vm.setBarPosition(barPos.x / rootSize.width, barPos.y / rootSize.height)
-                        },
-                    )
-                    .testTag("werkzeugleiste"),
-                lifted = draggingBar,
-            ) {
+        // Feste, weiße Werkzeugleiste oben (Teil der Kopfzeile)
+        val toolBar = @Composable {
             ToolRow(
                 vm = vm,
                 openPanel = openPanel,
@@ -319,8 +307,23 @@ fun SketchScreen(
                 onSticky = ::newSticky,
                 onExitFullscreen = { fullscreen = false },
             )
-            }
-            GlassPill(Modifier.onGloballyPositioned { glassBounds[1] = it.boundsInRoot() }, lifted = draggingBar) {
+        }
+        // Schwebende Frosted-Glass-Leiste mit den Einstellungen des Werkzeugs, lange drücken = verschieben
+        val toolRow = @Composable { m: Modifier ->
+            GlassPill(
+                m
+                    .onGloballyPositioned { glassBounds[1] = it.boundsInRoot() }
+                    .longPressDrag(
+                        onStart = { draggingBar = true; openPanel = null; haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                        onDrag = { d -> barPos = barPos + d },
+                        onEnd = {
+                            draggingBar = false
+                            if (rootSize.width > 0) vm.setBarPosition(barPos.x / rootSize.width, barPos.y / rootSize.height)
+                        },
+                    )
+                    .testTag("einstellungsleiste"),
+                lifted = draggingBar,
+            ) {
             ContextBar(
                 vm, barFocus,
                 onColorMenu = { slot, x -> slotIndex = slot; anchors[Panel.COLORS] = x; openPanel = if (openPanel == Panel.COLORS && slot == null) null else Panel.COLORS },
@@ -332,12 +335,11 @@ fun SketchScreen(
                 onPenMenu = { x -> anchors[Panel.PENTYPES] = x; openPanel = if (openPanel == Panel.PENTYPES) null else Panel.PENTYPES },
             )
             }
-            }
         }
         // Schwebende Leiste: Position (links oben, px), unten in der Bildschirmhälfte → Menüs öffnen nach oben
         val barsAtBottom = !vm.config.readMode && floatSize.height > 0 && barPos.y + floatSize.height / 2f > rootSize.height * 0.55f
         Column(Modifier.fillMaxSize()) {
-            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.onGloballyPositioned { topBarsBottom = it.positionInRoot().y + it.size.height }) {
+            Surface(color = if (dark) MaterialTheme.colorScheme.surface else Color.White, modifier = Modifier.onGloballyPositioned { topBarsBottom = it.positionInRoot().y + it.size.height }) {
                 Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                     if (!fullscreen) TopBar(
                         vm = vm, busy = busy, actions = actions,
@@ -357,6 +359,10 @@ fun SketchScreen(
                         onLibrary = { openPanel = null; vm.openLibrary() },
                         onRename = { renameCurrent = true },
                     )
+                    if (!vm.config.readMode && !vm.showLibrary) {
+                        if (!fullscreen) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("werkzeugleiste"), contentAlignment = Alignment.Center) { toolBar() }
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
                 }
             }
@@ -377,6 +383,7 @@ fun SketchScreen(
                         onClose = vm::togglePageBar,
                         onSendPages = { actions.openPagesInNotes(it) },
                         onCopyPages = { actions.copyPagesImage(it) },
+                        onSavePages = { actions.savePagesImages(it) },
                         modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Start)),
                     )
                     Box(Modifier.width(0.5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
@@ -486,8 +493,12 @@ fun SketchScreen(
 
         // --- Schwebende Glas-Leiste: Position aus den Einstellungen, sonst oben mittig (bzw. unten) ---
         val margin8 = with(density) { 10.dp.toPx() }
+        // Einstellung „oben/unten“ geändert oder Seitenleiste auf/zu: Leiste neu an ihren Standardplatz
+        LaunchedEffect(vm.toolbarBottom, vm.showPageBar) { if (vm.barX < 0f) barPos = androidx.compose.ui.geometry.Offset.Unspecified }
         if (floatSize.width > 0 && rootSize.width > 0 && !draggingBar) {
-            val defX = (rootSize.width - floatSize.width) / 2f
+            // Standard: mittig über der Zeichenfläche (nicht über der Seitenleiste)
+            val canvasLeft = canvasOrigin.x.coerceIn(0f, rootSize.width.toFloat())
+            val defX = canvasLeft + ((rootSize.width - canvasLeft) - floatSize.width) / 2f
             val defY = if (vm.toolbarBottom) rootSize.height - floatSize.height - with(density) { 24.dp.toPx() } else topBarsBottom + margin8
             val want = if (barPos.isSpecified) barPos
                 else androidx.compose.ui.geometry.Offset(
@@ -853,6 +864,7 @@ private fun TopBar(
             OneUiMenu(expanded = menu, onDismiss = { menu = false }) {
                 MenuEntry("In Samsung Notes öffnen", enabled = !vm.empty) { menu = false; actions.openInNotes() }
                 MenuEntry("Als Bild kopieren", enabled = !vm.empty) { menu = false; actions.copyImage() }
+                MenuEntry("Als Bilder speichern (Galerie)", enabled = !vm.empty) { menu = false; actions.savePagesImages(null) }
                 MenuEntry("Teilen", enabled = !vm.empty) { menu = false; actions.share() }
                 MenuEntry("Einfügen", enabled = vm.clipboard.isNotEmpty()) { menu = false; onPaste() }
                 MenuDivider()

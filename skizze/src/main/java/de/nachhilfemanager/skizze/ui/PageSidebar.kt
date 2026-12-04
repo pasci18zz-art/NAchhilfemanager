@@ -73,6 +73,7 @@ fun PageSidebar(
     modifier: Modifier = Modifier,
     onSendPages: (Set<Int>) -> Unit = {},
     onCopyPages: (Set<Int>) -> Unit = {},
+    onSavePages: (Set<Int>) -> Unit = {},
 ) {
     val sel = vm.selectedPages
     val single = sel.singleOrNull()
@@ -116,6 +117,11 @@ fun PageSidebar(
                 ) {
                     PageAction(if (sel.size == 1) "Seite an Samsung Notes" else "${sel.size} Seiten an Samsung Notes", Modifier.weight(1f)) { onSendPages(sel) }
                     PageAction("Als Bild kopieren", Modifier.weight(1f)) { onCopyPages(sel) }
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(visible = sel.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)) {
+                    PageAction(if (sel.size == 1) "Als Bild speichern" else "${sel.size} Bilder speichern", Modifier.weight(1f)) { onSavePages(sel) }
                 }
             }
             var anchor = 0f

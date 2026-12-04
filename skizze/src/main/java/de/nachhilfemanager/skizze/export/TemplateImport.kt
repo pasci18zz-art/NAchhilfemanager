@@ -43,6 +43,42 @@ object TemplateImport {
         return true
     }
 
+    /** Papier aus einer Samsung-Notes-Datei (PDF oder Bild als Bytes) als Vorlage speichern. */
+    fun importBytes(context: Context, name: String, bytes: ByteArray, target: File, format: PageFormat): Boolean {
+        val source = if (name.endsWith(".pdf", ignoreCase = true)) {
+            val tmp = File(context.cacheDir, "papier_${System.nanoTime()}.pdf")
+            try {
+                tmp.writeBytes(bytes)
+                runCatching {
+                    android.os.ParcelFileDescriptor.open(tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { pfd -> renderFirstPage(pfd) }
+                }.getOrNull()
+            } finally { tmp.delete() }
+        } else runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+        source ?: return false
+        val w = WIDTH_PX
+        val h = (WIDTH_PX.toFloat() * format.height / format.width).roundToInt()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(out).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(source, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        }
+        source.recycle()
+        target.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        out.recycle()
+        return true
+    }
+
+    private fun renderFirstPage(pfd: android.os.ParcelFileDescriptor): Bitmap =
+        PdfRenderer(pfd).use { renderer ->
+            renderer.openPage(0).use { page ->
+                val h = (WIDTH_PX.toFloat() * page.height / page.width).roundToInt()
+                val bmp = Bitmap.createBitmap(WIDTH_PX, h, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bmp
+            }
+        }
+
     private fun decodeImage(context: Context, uri: Uri): Bitmap? = runCatching {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
             val s = info.size

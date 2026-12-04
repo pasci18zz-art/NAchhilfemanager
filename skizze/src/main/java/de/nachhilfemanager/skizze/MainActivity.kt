@@ -97,6 +97,23 @@ class MainActivity : ComponentActivity() {
 
                         override fun openPagesInNotes(pages: Set<Int>) = runExport(pages) { sendToNotes(it) }
 
+                        override fun savePagesImages(pages: Set<Int>?) {
+                            if (if (pages == null) vm.empty else vm.pagesEmpty(pages)) {
+                                scope.launch { snackbar.showSnackbar("Da ist noch nichts zum Speichern") }
+                                return
+                            }
+                            scope.launch {
+                                val n = runCatching { vm.savePagesAsImages(pages) }.getOrDefault(0)
+                                snackbar.showSnackbar(
+                                    when (n) {
+                                        0 -> "Speichern nicht möglich"
+                                        1 -> "1 Bild gespeichert – Galerie › Bilder › Skizzenblock"
+                                        else -> "$n Bilder gespeichert – Galerie › Bilder › Skizzenblock"
+                                    },
+                                )
+                            }
+                        }
+
                         override fun copyPagesImage(pages: Set<Int>) {
                             if (vm.pagesEmpty(pages)) {
                                 scope.launch { snackbar.showSnackbar("Auf den gewählten Seiten ist noch nichts") }

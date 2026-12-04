@@ -126,6 +126,62 @@ object NotesExport {
         return Exported(name, title, file, uri, downloads)
     }
 
+    /**
+     * Seiten als PNG-Bilder in „Bilder/Skizzenblock“ speichern (Galerie): Papierfarbe, eigene Vorlage (falls vorhanden)
+     * und alle Elemente der Seite, 2 px je Seiteneinheit. Liefert die Anzahl gespeicherter Bilder.
+     */
+    fun savePagesAsImages(
+        context: Context, doc: SketchDocument, pages: List<Int>, title: String, pageColor: Int,
+        templateBitmaps: Map<String, Bitmap> = emptyMap(),
+    ): Int {
+        val stem = title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifBlank { "Skizze" }
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.GERMANY).format(Date())
+        var saved = 0
+        for (k in pages.distinct().sorted()) {
+            if (k !in 0 until doc.pageCount) continue
+            val bmp = renderPage(doc, k, pageColor, templateBitmaps)
+            val name = if (pages.size == 1) "${stem}_S${k + 1}_$stamp.png" else "${stem}_$stamp" + "_S${k + 1}.png"
+            val ok = runCatching { saveImage(context, name, bmp) }.isSuccess
+            bmp.recycle()
+            if (ok) saved++
+        }
+        return saved
+    }
+
+    /** Eine Seite wie in der App: Papier, eigene Vorlage, Elemente (2 px je Einheit). */
+    fun renderPage(doc: SketchDocument, k: Int, pageColor: Int, templateBitmaps: Map<String, Bitmap> = emptyMap(), pxPerUnit: Float = 2f): Bitmap {
+        val w = doc.format.width.toFloat(); val h = doc.format.height.toFloat()
+        val bmp = Bitmap.createBitmap((w * pxPerUnit).toInt(), (h * pxPerUnit).toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(pageColor or 0xFF000000.toInt())
+        doc.templateOf(k).custom?.let { templateBitmaps[it] }?.let { t ->
+            c.drawBitmap(t, null, android.graphics.Rect(0, 0, bmp.width, bmp.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        c.scale(pxPerUnit, pxPerUnit)
+        c.translate(0f, -doc.pageTop(k))
+        c.clipRect(0f, doc.pageTop(k), w, doc.pageTop(k) + h)
+        drawItems(c, doc.itemsOnPage(k))
+        return bmp
+    }
+
+    private fun saveImage(context: Context, name: String, bmp: Bitmap) {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + DOWNLOAD_FOLDER)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Kein Speicherort")
+        try {
+            resolver.openOutputStream(uri)?.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: error("Kein Ausgabestrom")
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (t: Throwable) {
+            resolver.delete(uri, null, null)
+            throw t
+        }
+    }
+
     private fun saveToDownloads(context: Context, name: String, bytes: ByteArray): Uri? {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -254,7 +310,7 @@ object NotesExport {
             for (s in ItemRender.strokes(item)) {
                 if (s.exportOnly) continue
                 paint.color = s.color
-                if (s.kind == RKind.PENCIL) paint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
+                if (s.kind == RKind.PENCIL) paint.alpha = (255 * ItemRender.pencilAlpha(s.color)).toInt()
                 paint.strokeWidth = s.width
                 c.drawPath(Path().apply {
                     moveTo(s.pts[0], s.pts[1])

@@ -4,39 +4,58 @@ import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 
 /**
- * Liest Samsung-Notes-Dateien (`.sdocx`): Seiten mit ihren Stiftstrichen (Position, Druck, Farbe, Breite).
+ * Liest Samsung-Notes-Dateien (`.sdocx`): Seiten mit ihren Stiftstrichen (Position, Druck, Zeit, Farbe, Breite,
+ * Stiftart) und die Papier-Datei (Samsung legt Vorlagen als PDF/Bild in `media/` ab).
  *
  * Gegenstück zu [SdocxWriter], gleiche Feldbedeutungen (§ = FORMAT.md von drawconvert). Der Reader ist bewusst
  * nachsichtig: Unbekannte Objektarten (Text, Bilder, Formen-Zusatzdaten) werden übersprungen, ein Strich mit
- * unbekannten Feldern behält Standardfarbe/-breite. Text der Notiz wird nicht übernommen.
+ * unbekannten Feldern behält, was davor lesbar war (Farbe fehlt = deckend schwarz, wie bei Samsung).
  */
 object SdocxReader {
 
-    enum class Kind { PEN, PENCIL, MARKER, BRUSH }
+    enum class Kind { PEN, PENCIL, MARKER, BRUSH, FOUNTAIN, OBLIQUE }
 
-    class Stroke(val xy: DoubleArray, val pressure: FloatArray?, val color: Int, val size: Double, val kind: Kind)
+    class Stroke(
+        val xy: DoubleArray,
+        val pressure: FloatArray?,
+        /** Zeitabstand zum vorigen Punkt in ms (Index 0 = 0), null wenn nicht lesbar. */
+        val dt: IntArray?,
+        val color: Int,
+        val size: Double,
+        val kind: Kind,
+        /** Samsungs Stiftname ohne Paket, z. B. „InkPen2“ (leer, wenn unbekannt). */
+        val penName: String = "",
+    )
+
     class Page(val width: Int, val height: Int, val strokes: List<Stroke>)
 
+    /** Notiz mit Seiten und – falls vorhanden – dem Papier (Dateiname, Inhalt). */
+    class Note(val pages: List<Page>, val paperName: String?, val paper: ByteArray?)
+
     /** Alle Seiten in der Reihenfolge der Notiz. */
-    fun read(bytes: ByteArray): List<Page> {
+    fun read(bytes: ByteArray): List<Page> = readNote(bytes).pages
+
+    fun readNote(bytes: ByteArray): Note {
         val entries = HashMap<String, ByteArray>()
+        val media = ArrayList<Pair<String, ByteArray>>()
         var total = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
-                // Nur, was gebraucht wird (Bilder, PDFs usw. bleiben liegen), mit Größengrenze gegen Zip-Bomben
-                val wanted = e.name == "pageIdInfo.dat" || e.name == "note.note" || e.name.endsWith(".page")
-                if (!e.isDirectory && wanted) {
-                    val out = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val r = z.read(buf); if (r < 0) break
-                        out.write(buf, 0, r)
-                        total += r
-                        require(total <= MAX_UNPACKED) { "Datei ist zu groß" }
-                    }
-                    entries[e.name] = out.toByteArray()
+                val name = e.name
+                // Nur, was gebraucht wird, mit Größengrenze gegen Zip-Bomben
+                val isPaper = name.startsWith("media/") && PAPER_TYPES.any { name.endsWith(it, ignoreCase = true) }
+                val wanted = name == "pageIdInfo.dat" || name == "note.note" || name.endsWith(".page") || isPaper
+                if (e.isDirectory || !wanted) continue
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = z.read(buf); if (r < 0) break
+                    out.write(buf, 0, r)
+                    total += r
+                    require(total <= MAX_UNPACKED) { "Datei ist zu groß" }
                 }
+                if (isPaper) media += name.substringAfterLast('/') to out.toByteArray() else entries[name] = out.toByteArray()
             }
         }
         require(entries.isNotEmpty()) { "Keine Samsung-Notes-Datei" }
@@ -45,8 +64,14 @@ object SdocxReader {
             .ifEmpty { entries.keys.filter { it.endsWith(".page") }.sorted() }
         require(names.isNotEmpty()) { "Keine Seiten gefunden" }
         val pens = entries["note.note"]?.let { penNames(it) }.orEmpty()
-        return names.map { readPage(entries.getValue(it), pens) }
+        // Papier: bevorzugt eine Datei mit „Papier“/„paper“/„template“ im Namen, sonst die einzige PDF
+        val paper = media.firstOrNull { (n, _) -> PAPER_WORDS.any { n.contains(it, ignoreCase = true) } }
+            ?: media.singleOrNull { (n, _) -> n.endsWith(".pdf", ignoreCase = true) }
+        return Note(names.map { readPage(entries.getValue(it), pens) }, paper?.first, paper?.second)
     }
+
+    private val PAPER_TYPES = listOf(".pdf", ".png", ".jpg", ".jpeg")
+    private val PAPER_WORDS = listOf("papier", "paper", "template", "vorlage")
 
     private const val MAX_UNPACKED = 256L * 1024 * 1024
 
@@ -61,7 +86,7 @@ object SdocxReader {
         val out = HashMap<Int, String>()
         var i = 6
         while (i <= b.size - needle.size) {
-            if (b[i] == needle[0] && (needle.indices).all { b[i + it] == needle[it] }) {
+            if (b[i] == needle[0] && needle.indices.all { b[i + it] == needle[it] }) {
                 val r = Reader(b).at(i - 6)
                 val id = r.u32()
                 val len = r.u16()
@@ -111,6 +136,12 @@ object SdocxReader {
         return Page(width, height, strokes)
     }
 
+    /** Größe der flexiblen Felder (§3.6) in Bytes, aufsteigend nach Bit. */
+    private val FLEX_SIZES = mapOf(
+        0x2 to 4, 0x4 to 4, 0x8 to 4, 0x10 to 1, 0x80 to 4, 0x100 to 4, 0x200 to 4, 0x400 to 4, 0x800 to 4,
+        0x1000 to 4, 0x2000 to 4, 0x4000 to 2, 0x8000 to 4, 0x10000 to 2, 0x20000 to 4,
+    )
+
     /** Strichobjekt: Objektbasis (§3.5), dann eigener Teil mit Geometrie und flexiblen Feldern (§3.6). */
     private fun readStroke(b: ByteArray, start: Int, payloadLen: Int, pens: Map<Int, String>): Stroke? {
         val r = Reader(b).at(start)
@@ -121,39 +152,53 @@ object SdocxReader {
         r.u32() // Länge des eigenen Teils
         r.u16()
         val flexOffset = r.u32()
-        r.u8()
-        val mask1 = r.u16()
-        r.u8()
-        val flexMask = r.u32()
+        val mask1 = r.varmask()
+        val flexMask = r.varmask()
         val n = r.u16()
         if (n < 1) return null
-        // Geometrie: Start als f64, dann gepackte Deltas (1/32 Einheiten, Bit 15 = Vorzeichen)
         val xy = DoubleArray(n * 2)
-        var x = r.f64(); var y = r.f64()
-        xy[0] = x; xy[1] = y
-        for (i in 1 until n) {
-            x += unpack(r.u16()) / 32.0
-            y += unpack(r.u16()) / 32.0
-            xy[2 * i] = x; xy[2 * i + 1] = y
+        var pressure: FloatArray? = null
+        var dt: IntArray? = null
+        if (mask1 and 0x1 != 0) {
+            // Kompakt: Start als f64, dann gepackte Deltas (1/32 Einheiten, Bit 15 = Vorzeichen)
+            var x = r.f64(); var y = r.f64()
+            xy[0] = x; xy[1] = y
+            for (i in 1 until n) {
+                x += unpack(r.u16()) / 32.0
+                y += unpack(r.u16()) / 32.0
+                xy[2 * i] = x; xy[2 * i + 1] = y
+            }
+            pressure = runCatching {
+                val p = FloatArray(n)
+                var q = r.f32().toDouble()
+                p[0] = q.toFloat().coerceIn(0f, 1f)
+                for (i in 1 until n) { q += unpack(r.u16()) / 4096.0; p[i] = q.toFloat().coerceIn(0f, 1f) }
+                p
+            }.getOrNull()
+            dt = runCatching {
+                val t = IntArray(n)
+                r.u32() // t0
+                for (i in 1 until n) t[i] = r.u16()
+                t
+            }.getOrNull()
+        } else {
+            // Rohform: n × (f32 x, f32 y), n × f32 Druck, n × i32 Zeit
+            for (i in 0 until n) { xy[2 * i] = r.f32().toDouble(); xy[2 * i + 1] = r.f32().toDouble() }
+            pressure = runCatching { FloatArray(n) { r.f32().coerceIn(0f, 1f) } }.getOrNull()
+            dt = runCatching {
+                val abs = IntArray(n) { r.u32() }
+                IntArray(n) { i -> if (i == 0) 0 else (abs[i] - abs[i - 1]).coerceIn(0, 0xFFFF) }
+            }.getOrNull()
         }
-        // Druck: f32 Start, dann Deltas in 1/4096
-        val pressure = runCatching {
-            val p = FloatArray(n)
-            var q = r.f32().toDouble()
-            p[0] = q.toFloat()
-            for (i in 1 until n) { q += unpack(r.u16()) / 4096.0; p[i] = q.toFloat().coerceIn(0f, 1f) }
-            p
-        }.getOrNull()
-        // Flexible Felder in aufsteigender Bit-Reihenfolge; nur sicher lesen, solange alle Felder davor bekannt sind
+        // Flexible Felder in aufsteigender Bit-Reihenfolge; ab einem unbekannten Feld ist der Rest nicht sicher lesbar
         var color = 0xFF000000.toInt()
         var size = 2.0
         var nameId = -1
-        val known = mapOf(0x2 to 4, 0x4 to 4, 0x8 to 4, 0x80 to 4, 0x100 to 4, 0x400 to 4, 0x2000 to 4)
         r.at(own + flexOffset)
         var bit = 1
-        while (bit <= 0x2000) {
+        while (bit <= 0x20000) {
             if (flexMask and bit != 0) {
-                val sz = known[bit] ?: break // unbekanntes Feld: Rest nicht sicher lesbar
+                val sz = FLEX_SIZES[bit] ?: break
                 when (bit) {
                     0x4 -> color = r.u32()
                     0x8 -> size = r.f32().toDouble()
@@ -166,12 +211,14 @@ object SdocxReader {
         if (size.isNaN() || size <= 0 || size > 500) size = 2.0
         val name = pens[nameId].orEmpty()
         val kind = when {
-            name.startsWith("Marker") || (name.isEmpty() && mask1 == 0x465) -> Kind.MARKER
-            name.startsWith("Pencil") -> Kind.PENCIL
-            name.startsWith("Brush") || name.startsWith("Fountain") || name.startsWith("Calligraphy") -> Kind.BRUSH
+            name.contains("Marker", ignoreCase = true) || (name.isEmpty() && mask1 == 0x465) -> Kind.MARKER
+            name.contains("Pencil", ignoreCase = true) -> Kind.PENCIL
+            name.contains("Oblique", ignoreCase = true) || name.contains("Calligraphy", ignoreCase = true) -> Kind.OBLIQUE
+            name.contains("Fountain", ignoreCase = true) -> Kind.FOUNTAIN
+            name.contains("Brush", ignoreCase = true) -> Kind.BRUSH
             else -> Kind.PEN
         }
-        return Stroke(xy, pressure, color, size, kind)
+        return Stroke(xy, pressure, dt, color, size, kind, name)
     }
 
     private fun unpack(code: Int): Int = if (code and 0x8000 != 0) -(code and 0x7FFF) else (code and 0x7FFF)
@@ -187,5 +234,12 @@ object SdocxReader {
         fun f32(): Float = java.lang.Float.intBitsToFloat(u32())
         fun f64(): Double = java.lang.Double.longBitsToDouble(u64())
         fun utf16u16(): String { val n = u16(); return String(CharArray(n) { u16().toChar() }) }
+        /** Maske mit vorangestellter Byte-Länge (§3.6 „varmask“), z. B. `02 25 04` = 0x0425. */
+        fun varmask(): Int {
+            val len = u8()
+            var v = 0
+            for (i in 0 until len) { val byte = u8(); if (i < 4) v = v or (byte shl (8 * i)) }
+            return v
+        }
     }
 }

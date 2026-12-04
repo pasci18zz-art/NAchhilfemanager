@@ -44,6 +44,20 @@ object ItemRender {
     const val HIGHLIGHT_ALPHA = 0.4f
     /** Bleistift: Samsung Notes zeichnet ihn mit Körnung und höchstens ca. 73 % Deckung. */
     const val PENCIL_VIEW_ALPHA = 0.75f
+
+    /**
+     * Deckkraft, mit der Samsung Notes einen Bleistift (Pencil2) mit der Farb-Deckkraft a zeigt (gemessen,
+     * drawconvert §8): die Körnung macht ihn heller, deckend sind es nur 0,726.
+     */
+    private val PENCIL_TONE = floatArrayOf(0f, 0.133f, 0.183f, 0.229f, 0.299f, 0.386f, 0.466f, 0.548f, 0.608f, 0.671f, 0.726f)
+
+    /** Deckkraft (0…1) eines Bleistiftstrichs mit Farbe [color] auf dem Bildschirm. */
+    fun pencilAlpha(color: Int): Float {
+        val a = ((color ushr 24) and 0xFF) / 255f * 10f
+        val i = a.toInt().coerceIn(0, 9)
+        val t = PENCIL_TONE[i] + (PENCIL_TONE[i + 1] - PENCIL_TONE[i]) * (a - i)
+        return t * (PENCIL_VIEW_ALPHA / 0.726f)
+    }
     /** Abstand der Achsen-Teilstriche (≈ ein Kästchen). */
     const val TICK_SPACING = 18f
 

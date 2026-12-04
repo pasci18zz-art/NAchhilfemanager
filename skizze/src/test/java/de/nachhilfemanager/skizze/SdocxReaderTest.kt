@@ -87,6 +87,24 @@ class SdocxReaderTest {
     }
 
     @Test
+    fun samsungPenNarrowsWhenFastAndDensePointsAreThinned() {
+        // 400 Punkte im Abstand 0,6 bei 2 ms (0,3 Einheiten/ms, wie Handschrift) → schmaler als die Stiftgröße
+        val n = 400
+        val xy = DoubleArray(n * 2) { i -> if (i % 2 == 0) (i / 2) * 0.6 else 100.0 }
+        val fast = SdocxImport.inkPenWidths(xy, IntArray(n) { if (it == 0) 0 else 2 })!!
+        assertEquals(1f, fast[0], 1e-6f)
+        assertTrue(fast.last() < 0.8f && fast.last() > 0.7f)
+        // langsam (0,05 Einheiten/ms): volle Breite → kein Breitenverlauf nötig
+        assertEquals(null, SdocxImport.inkPenWidths(xy, IntArray(n) { if (it == 0) 0 else 12 }))
+        // Gerade aus 400 Punkten → 2 Punkte
+        val pts = FloatArray(n * 2) { xy[it].toFloat() }
+        assertEquals(2, SdocxImport.simplify(pts, SdocxImport.SIMPLIFY_TOLERANCE).size)
+        // Bleistift: deckend wie in der App, halb durchsichtig deutlich heller (Samsungs Körnung)
+        assertEquals(de.nachhilfemanager.skizze.model.ItemRender.PENCIL_VIEW_ALPHA, de.nachhilfemanager.skizze.model.ItemRender.pencilAlpha(-0x1000000), 1e-3f)
+        assertTrue(de.nachhilfemanager.skizze.model.ItemRender.pencilAlpha(0x80000000.toInt()) < 0.45f)
+    }
+
+    @Test
     fun rejectsOtherFiles() {
         val zipWithoutPages = java.io.ByteArrayOutputStream().also { bo ->
             java.util.zip.ZipOutputStream(bo).use { z -> z.putNextEntry(java.util.zip.ZipEntry("hallo.txt")); z.write("x".toByteArray()); z.closeEntry() }

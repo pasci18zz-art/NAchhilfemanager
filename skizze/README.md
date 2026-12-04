@@ -29,7 +29,7 @@ und Bewegungen sind Samsung Notes nachempfunden, Samsungs Grafiken und Markenzei
 
 ## Installation
 
-`apk/Skizzenblock-1.14.1.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
+`apk/Skizzenblock-1.15.0.apk` aufs Tablet laden und antippen. Das geht genauso wie beim
 Nachhilfemanager, siehe Haupt-README. Ein Update über eine ältere Version behält die Skizze. Die APK
 enthält nur die 64-Bit-ARM-Variante, also für alle aktuellen Galaxy-Tablets und -Smartphones.
 
@@ -59,9 +59,9 @@ kopieren, Teilen, Einfügen, Seite hinzufügen, Seitenvorlage, Mit Finger zeichn
 **Werkzeugleiste** oben (Standard) oder unten, umschaltbar in den Einstellungen. Unten öffnen sich die
 Werkzeug-Menüs nach oben.
 
-**Schwebende Glas-Leiste** (wie in GoodNotes): Werkzeugleiste und Einstellungsleiste sind zwei abgerundete
-Pillen über der Seite, mit **Frosted Glass** (die Seite darunter scheint unscharf durch). **Lange drücken und
-ziehen** verschiebt sie; die Position bleibt gespeichert. Die Seite lässt oben (bzw. unten) Platz für die Leiste.
+**Leisten:** Die **Werkzeugleiste** steht fest oben in der weißen Kopfzeile. Darunter schwebt die
+**Einstellungsleiste** des gewählten Werkzeugs als abgerundete Pille mit **Frosted Glass** (die Seite darunter
+scheint unscharf durch). **Lange drücken und ziehen** verschiebt sie; die Position bleibt gespeichert.
 
 **Werkzeugleiste** (schlicht): Stift · Textmarker · Radierer · Auswahl · Formen | Rückgängig · Wiederholen |
 Objekte · Notizzettel · Lineal · **⊕ Weitere Werkzeuge** (Schrift-Assistent, Schreibfeld, Laserpointer,
@@ -79,7 +79,7 @@ gewählten Werkzeugs und gleitet beim Wechsel weich über.
 | Formen | alle Formen · Farben · Linienstärke · Füllung |
 | Lineal | Lineal ↔ Geodreieck (antippen oder wischen) · **Position sperren** · In die Mitte · Ausblenden |
 
-Die Leiste kann oben (Standard) oder unten stehen (Einstellungen).
+Die Einstellungsleiste kann oben (Standard) oder unten stehen (Einstellungen).
 
 ## Werkzeuge
 
@@ -279,10 +279,22 @@ man sie über „Teilen“ oder „Speichern“ als Samsung-Notes-Datei abgelegt
 „Samsung-Notes-Datei wird geöffnet …“; klappt es nicht, sagt ein Dialog, woran es lag.
 
 Daraus wird eine neue Notiz (Name = Dateiname). Jede Samsung-Seite wird eine Seite, die Seitenbreite wird
-auf die App umgerechnet. Übernommen werden die **handschriftlichen Striche**: Stift → Kugelschreiber,
-Bleistift → Bleistift, Textmarker → Textmarker, Pinsel/Füller mit Druck → Füller, jeweils mit Farbe und
-Breite. Das Papier wird aus dem Namen von Samsungs Papier-Datei geraten (z. B. kariert). **Nicht**
-übernommen werden getippter Text, Bilder, PDFs, Sprachaufnahmen und Samsungs eigene Formen.
+auf die App umgerechnet. Übernommen werden die **handschriftlichen Striche** mit Farbe und Breite, so nah
+an Samsung Notes wie bekannt:
+
+- **Stift:** Samsung macht ihn beim schnellen Schreiben bis auf etwa die Hälfte schmaler (gemessen, nicht
+  der Druck zählt, sondern das Tempo). Das wird aus den Zeitstempeln nachgebildet.
+- **Bleistift:** mit Samsungs hellerem Ton (die Körnung deckt höchstens ~73 %).
+- **Textmarker:** mit Samsungs Durchsichtigkeit. **Pinsel/Füller:** mit Druck. **Schrägfeder:** Kalligrafie.
+- **Papier:** Samsungs Papier-Datei (PDF/Bild) wird als eigene Vorlage übernommen, die Seiten sehen also aus
+  wie dort.
+- Sehr dicht abgetastete Striche werden unsichtbar ausgedünnt, damit lange Notizen flüssig bleiben.
+
+**Nicht** übernommen werden bisher **Bilder**, getippter Text, Sprachaufnahmen und Samsungs eigene Formen.
+Wie Samsung Bilder in der Datei ablegt, ist nicht dokumentiert. Dafür braucht es eine Beispieldatei.
+
+**Als Bilder speichern** (Menü ⋮ oder Seitenleiste): Seiten als PNG in die Galerie (Bilder › Skizzenblock),
+mit Papier und Vorlage.
 
 **Kopieren und in Samsung Notes einfügen:** Samsung Notes kopiert seine eigenen Striche in einem internen,
 nicht dokumentierten Format. Von anderen Apps nimmt es (soweit bekannt) nur Bilder und Text an. Darum geht als bearbeitbare Striche nur der Weg über die Datei („In Samsung Notes öffnen“ bzw. „Seite an

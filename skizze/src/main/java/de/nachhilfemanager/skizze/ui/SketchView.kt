@@ -161,9 +161,51 @@ class SketchView(context: Context) : View(context) {
         val body: Path? = null, val bodyColor: Int = 0,
     )
     private val renderCache = IdentityHashMap<Item, Rendered>()
-    private var node: RenderNode? = null
     private var nodeDirty = true
     private var nodeExcluded: Set<Long> = emptySet()
+
+    /** Aufgezeichnete Elemente einer Seite; neu aufgezeichnet wird nur, wenn sich ihre Elemente ändern. */
+    private class PageNode(val node: RenderNode) {
+        var items: List<Item> = emptyList()
+        var count = 0
+        var top = 0f
+        var bottom = 0f
+        var width = -1
+    }
+    private val pageNodes = ArrayList<PageNode>()
+
+    /** Elemente nach Seiten (Mitte des Elements) verteilen und geänderte Seiten neu aufzeichnen. */
+    private fun syncPageNodes(items: List<Item>, live: Set<Long>) {
+        if (!nodeDirty && nodeExcluded == live && pageNodes.size == document.pageCount && pageNodes.all { it.width == pageW.toInt() }) return
+        val n = document.pageCount
+        val buckets = List(n) { ArrayList<Item>() }
+        for (item in items) {
+            val b = rendered(item).bounds
+            buckets[document.pageAt((b[1] + b[3]) / 2f)] += item
+        }
+        while (pageNodes.size < n) pageNodes += PageNode(RenderNode("seite${pageNodes.size}").apply { setClipToBounds(false) })
+        while (pageNodes.size > n) pageNodes.removeAt(pageNodes.size - 1).node.discardDisplayList()
+        val w = pageW.toInt()
+        for (k in 0 until n) {
+            val pn = pageNodes[k]
+            val list = buckets[k]
+            val same = pn.width == w && pn.items.size == list.size && list.indices.all { pn.items[it] === list[it] }
+            if (same) continue
+            var top = Float.MAX_VALUE; var bottom = -Float.MAX_VALUE
+            for (item in list) {
+                val r = rendered(item)
+                val pad = (r.strokes.maxOfOrNull { it.width } ?: 0f) + 4f
+                top = min(top, r.bounds[1] - pad); bottom = max(bottom, r.bounds[3] + pad)
+            }
+            pn.node.setPosition(0, 0, w, pageH.toInt().coerceAtLeast(1))
+            val rc = pn.node.beginRecording()
+            drawItems(rc, list)
+            pn.node.endRecording()
+            pn.items = list; pn.count = list.size; pn.top = top; pn.bottom = bottom; pn.width = w
+        }
+        nodeDirty = false
+        nodeExcluded = live
+    }
 
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -741,7 +783,7 @@ class SketchView(context: Context) : View(context) {
     private fun paintFor(s: RStroke): Paint {
         strokePaint.strokeWidth = s.width
         strokePaint.color = s.color
-        if (s.kind == RKind.PENCIL) strokePaint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
+        if (s.kind == RKind.PENCIL) strokePaint.alpha = (255 * ItemRender.pencilAlpha(s.color)).toInt()
         return strokePaint
     }
 
@@ -829,16 +871,10 @@ class SketchView(context: Context) : View(context) {
         drawGuides(canvas)
         val staticItems = if (live.isEmpty()) document.items else document.items.filter { it.id !in live }
         if (canvas.isHardwareAccelerated) {
-            val n = node ?: RenderNode("elemente").also { node = it }
-            if (nodeDirty || nodeExcluded != live || n.width != pageW.toInt() || n.height != pageH.toInt()) {
-                n.setPosition(0, 0, pageW.toInt(), pageH.toInt())
-                val rc = n.beginRecording()
-                drawItems(rc, staticItems)
-                n.endRecording()
-                nodeDirty = false
-                nodeExcluded = live
-            }
-            canvas.drawRenderNode(n)
+            syncPageNodes(staticItems, live)
+            // Nur sichtbare Seiten zeichnen (lange Notizen bleiben flüssig)
+            val viewTop = -offsetY / sc - 40f; val viewBottom = (height - offsetY) / sc + 40f
+            for (pn in pageNodes) if (pn.count > 0 && pn.bottom >= viewTop && pn.top <= viewBottom) canvas.drawRenderNode(pn.node)
         } else {
             drawItems(canvas, staticItems)
         }
@@ -1062,7 +1098,7 @@ class SketchView(context: Context) : View(context) {
                 if (activePoints.size < 2 || wetStroke) return
                 val n = activePoints.size / 2
                 strokePaint.color = drawColor
-                if (drawPen == PenType.BLEISTIFT) strokePaint.alpha = (255 * ItemRender.PENCIL_VIEW_ALPHA).toInt()
+                if (drawPen == PenType.BLEISTIFT) strokePaint.alpha = (255 * ItemRender.pencilAlpha(drawColor)).toInt()
                 if (drawPen == PenType.TEXTMARKER && config.highlighterStraight && n >= 2) {
                     val (ex, ey) = straightEnd(activePoints.toArray())
                     strokePaint.strokeWidth = drawSize
